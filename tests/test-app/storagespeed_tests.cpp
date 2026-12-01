@@ -69,7 +69,7 @@ constexpr auto quickly = std::chrono::seconds(1);
 
 } // namespace
 
-TEST_CASE("parseMountInfo reads mount points, devices and file system types", "[storagespeed]")
+TEST_CASE("parseMountInfo reads mount points / devices / file system types", "[storagespeed]")
 {
 	const std::vector<Mount> mounts = parseMountInfo(
 		"22 1 8:2 / / rw,relatime shared:1 - ext4 /dev/sda2 rw\n"
@@ -221,7 +221,7 @@ TEST_CASE("resolveLocalSymlinks gives up on link loops", "[storagespeed]")
 	CHECK(fake.reads.size() < 200);
 }
 
-TEST_CASE("resolveLocalSymlinks on the macOS layout: symlinks into firmlinks, a share under /Volumes", "[storagespeed]")
+TEST_CASE("resolveLocalSymlinks on the macOS layout: symlinks into firmlinks / a share under /Volumes", "[storagespeed]")
 {
 	const std::vector<Firmlink> firmlinks = parseFirmlinks("/Users\tUsers\n/Volumes\tVolumes\n/private\tprivate\n", "/System/Volumes/Data");
 	// Mount points are canonical, as currentMounts makes them

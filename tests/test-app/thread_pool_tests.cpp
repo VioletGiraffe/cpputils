@@ -435,7 +435,7 @@ TEST_CASE("parallelFor contains a throwing fn and still completes", "[threadpool
 	REQUIRE(ranCount == count);
 }
 
-TEST_CASE("parallelForAsync executes every index exactly once, then completes", "[threadpool][parallelforasync]")
+TEST_CASE("parallelForAsync executes every index exactly once before completing", "[threadpool][parallelforasync]")
 {
 	CThreadPool pool(4, "Test thread pool " STRINGIFY_ARGUMENT(__LINE__));
 	pool.waitUntilStarted();
@@ -455,7 +455,7 @@ TEST_CASE("parallelForAsync executes every index exactly once, then completes", 
 	}
 }
 
-TEST_CASE("parallelForAsync does not block the caller; onAllCompleted runs last, on a worker", "[threadpool][parallelforasync]")
+TEST_CASE("parallelForAsync does not block the caller; onAllCompleted runs last on a worker", "[threadpool][parallelforasync]")
 {
 	CThreadPool pool(4, "Test thread pool " STRINGIFY_ARGUMENT(__LINE__));
 	pool.waitUntilStarted();

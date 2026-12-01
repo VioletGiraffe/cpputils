@@ -26,7 +26,7 @@ void spinUntilCancellationRequested(const std::atomic<bool>& cancellationRequest
 
 }
 
-TEST_CASE("Fresh instance is idle, uncancelled, and join() is a no-op", "[interruptiblethread]")
+TEST_CASE("Fresh instance is idle and uncancelled; join() is a no-op", "[interruptiblethread]")
 {
 	CInterruptableThread thread("Test thread");
 

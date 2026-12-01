@@ -78,7 +78,7 @@ TEST_CASE("memfind handles a single-byte needle", "[memfind]")
 	CHECK(findOffset("abc"sv, "d"sv) == notFound);
 }
 
-TEST_CASE("memfind searches bytes, so an embedded NUL is ordinary content", "[memfind]")
+TEST_CASE("memfind searches bytes so an embedded NUL is ordinary content", "[memfind]")
 {
 	constexpr auto haystack = "a\0b\0c"sv;
 	REQUIRE(haystack.size() == 5); // A truncated view would silently make the rest of this case meaningless

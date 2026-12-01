@@ -83,7 +83,7 @@ TEST_CASE("CBackgroundTask: the payload's result is available once finished() re
 	CHECK(task.result() == 42);
 }
 
-TEST_CASE("CBackgroundTask: cancel() reaches the payload, which leaves no result", "[backgroundtask]")
+TEST_CASE("CBackgroundTask: cancel() reaches the payload and leaves no result", "[backgroundtask]")
 {
 	CBackgroundTask<int> task{ "Test task" };
 	task.start([](const std::atomic<bool>& cancelled) -> std::optional<int> {
@@ -97,7 +97,7 @@ TEST_CASE("CBackgroundTask: cancel() reaches the payload, which leaves no result
 	CHECK_FALSE(task.result().has_value());
 }
 
-TEST_CASE("CBackgroundTask: a payload that throws still finishes, with no result", "[backgroundtask]")
+TEST_CASE("CBackgroundTask: a payload that throws still finishes with no result", "[backgroundtask]")
 {
 	CBackgroundTask<int> task{ "Test task" };
 	task.start([](const std::atomic<bool>&) -> std::optional<int> { throw std::runtime_error{ "Expected by the test" }; });
@@ -106,7 +106,7 @@ TEST_CASE("CBackgroundTask: a payload that throws still finishes, with no result
 	CHECK_FALSE(task.result().has_value());
 }
 
-TEST_CASE("CBackgroundTask: cancelAndWait() returns once the payload has, which leaves no result", "[backgroundtask]")
+TEST_CASE("CBackgroundTask: cancelAndWait() returns once the payload has; no result is left", "[backgroundtask]")
 {
 	std::atomic<bool> payloadReturned = false;
 	CBackgroundTask<int> task{ "Test task" };
@@ -148,7 +148,7 @@ TEST_CASE("CBackgroundTask: finished() stays true once it has reported it", "[ba
 	CHECK(task.result() == 42);
 }
 
-TEST_CASE("CBackgroundTask: a thread that fails to start finishes the task at once, with no result", "[backgroundtask]")
+TEST_CASE("CBackgroundTask: a thread that fails to start finishes the task at once with no result", "[backgroundtask]")
 {
 	std::atomic<bool> invoked = false;
 	const PayloadThatFailsToCopy payload{ invoked };
@@ -203,7 +203,7 @@ TEST_CASE("CBackgroundTask: a cancellation requested before start() does not rea
 	CHECK(task.result() == 1);
 }
 
-TEST_CASE("CBackgroundTask: a task never started is not finished, and neither cancelAndWait() nor destruction waits", "[backgroundtask]")
+TEST_CASE("CBackgroundTask: a task never started is not finished; neither cancelAndWait() nor destruction waits", "[backgroundtask]")
 {
 	CBackgroundTask<int> task{ "Test task" };
 	CHECK_FALSE(task.finished());
@@ -212,7 +212,7 @@ TEST_CASE("CBackgroundTask: a task never started is not finished, and neither ca
 	CHECK_FALSE(task.finished());
 }
 
-TEST_CASE("CBackgroundTask: a move-only result type without a default constructor, from a move-only mutable payload", "[backgroundtask]")
+TEST_CASE("CBackgroundTask: a move-only result type without a default constructor from a move-only mutable payload", "[backgroundtask]")
 {
 	CBackgroundTask<MoveOnlyValue> task{ "Test task" };
 	task.start([value = std::make_unique<int>(5)](const std::atomic<bool>&) mutable -> std::optional<MoveOnlyValue> {
@@ -237,7 +237,7 @@ TEST_CASE("CBackgroundTask: the payload's captures are released once finished() 
 	CHECK(task.result() == 3);
 }
 
-TEST_CASE("CBackgroundTask: under cancellation racing the payload, every task finishes with what its payload returned", "[backgroundtask]")
+TEST_CASE("CBackgroundTask under cancellation racing the payload: every task finishes with what its payload returned", "[backgroundtask]")
 {
 	enum class Wait { Poll, CancelAndWait, Destruction };
 
