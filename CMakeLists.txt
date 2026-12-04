@@ -54,6 +54,7 @@ if (WIN32)
 	target_sources(${TARGET_NAME} PRIVATE
 		system/win_utils.cpp
 		system/shellcontextmenu.cpp
+		system/primaryinstancechannel.cpp
 	)
 endif()
 

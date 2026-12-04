@@ -104,6 +104,7 @@ Detects whether the current process is being debugged on Windows and `/proc`-bas
 | `system/consoleapplicationexithandler.h` | Registers a callback for Windows console close, Ctrl-C, break, logoff, and shutdown events. Other platforms currently retain the callback but install no OS handler. |
 | `system/storagespeed.hpp` | Thread-safe, per-volume cached classification into fast random-access storage or slow/unknown storage, using native Windows, Linux, and macOS metadata. |
 | `system/win_utils.hpp` | Windows-only COM initialization RAII and readable messages for Win32 error codes, `GetLastError()`, and `HRESULT`; definitions collapse to a no-op COM macro elsewhere. |
+| `system/primaryinstancechannel.hpp` | Windows-only single-instance support: elects one primary instance of an application per user and session, and carries byte messages to it from the instances started later, delivered from the primary's message loop after the sender is released. A sender waits for a primary still starting and lets it take the foreground. |
 | `system/shellcontextmenu.hpp` | Windows-only: shows Explorer's context menu for files and folders, from one folder or several, opening beside an anchor rectangle like a submenu, and returns the picked verb for the caller to run when ready; also runs a verb by its canonical name ("copy", "paste", ...) without a menu. |
 
 ### Language and memory helpers
