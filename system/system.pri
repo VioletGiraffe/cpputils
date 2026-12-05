@@ -4,6 +4,7 @@ HEADERS += \
 	$$PWD/timing.h \
 	$$PWD/win_utils.hpp \
 	$$PWD/shellcontextmenu.hpp \
+	$$PWD/shellidlist.hpp \
 	$$PWD/primaryinstancechannel.hpp \
 	$$PWD/storagespeed.hpp \
 	$$PWD/cpuinfo.hpp
@@ -19,5 +20,6 @@ win*{
 	SOURCES += \
 		$$PWD/win_utils.cpp \
 		$$PWD/shellcontextmenu.cpp \
+		$$PWD/shellidlist.cpp \
 		$$PWD/primaryinstancechannel.cpp
 }

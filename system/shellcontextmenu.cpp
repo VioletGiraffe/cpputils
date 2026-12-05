@@ -1,6 +1,7 @@
 #include "shellcontextmenu.hpp"
 
 #ifdef _WIN32
+#include "shellidlist.hpp"
 #include "win_utils.hpp"
 #include "../assert/advanced_assert.h"
 #include "utility/on_scope_exit.hpp"
@@ -139,8 +140,11 @@ std::shared_ptr<ShellMenu> queryShellMenu(const std::vector<std::filesystem::pat
 	items.reserve(paths.size());
 	for (const std::filesystem::path& path : paths)
 	{
+		const std::filesystem::path nativePath = std::filesystem::path{ path }.make_preferred();
 		PIDLIST_ABSOLUTE item = nullptr;
-		if (FAILED(SHParseDisplayName(std::filesystem::path{ path }.make_preferred().c_str(), nullptr, &item, 0, nullptr)))
+		if (FAILED(SHParseDisplayName(nativePath.c_str(), nullptr, &item, 0, nullptr)))
+			item = simpleParsedIdList(nativePath.c_str());
+		if (!item)
 			return nullptr;
 		items.push_back(item);
 	}
