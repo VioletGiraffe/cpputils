@@ -63,3 +63,18 @@ PIDLIST_ABSOLUTE simpleParsedIdList(const wchar_t* const path) noexcept
 
 	return idList;
 }
+
+HRESULT shellItemForPath(const wchar_t* const path, IShellItem** const item) noexcept
+{
+	const HRESULT parsed = ::SHCreateItemFromParsingName(path, nullptr, IID_PPV_ARGS(item));
+	if (SUCCEEDED(parsed))
+		return parsed;
+
+	const PIDLIST_ABSOLUTE idList = simpleParsedIdList(path);
+	if (!idList)
+		return parsed;
+
+	const HRESULT created = ::SHCreateItemFromIDList(idList, IID_PPV_ARGS(item));
+	::ILFree(idList);
+	return created;
+}
