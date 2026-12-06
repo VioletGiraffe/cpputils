@@ -15,7 +15,9 @@ struct SystemThumbnail
 
 enum class ThumbnailSource {
 	CacheOnly, // Always empty on macOS: Quick Look has no lookup that does not generate on a miss
-	CacheOrExtract // Runs the file type's thumbnail provider on a cache miss: can take hundreds of ms (video)
+	CacheOrExtract, // Runs the file type's thumbnail provider on a cache miss, and caches the result: can take hundreds of ms (video)
+	// As CacheOrExtract, but an extracted thumbnail is not cached. The same as CacheOrExtract on macOS: Quick Look has no such request.
+	CacheOrExtractWithoutStoring
 };
 
 #ifdef _WIN32

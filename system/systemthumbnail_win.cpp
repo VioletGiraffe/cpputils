@@ -83,7 +83,9 @@ std::optional<SystemThumbnail> systemThumbnail(const std::filesystem::path& path
 		return std::nullopt;
 
 	// No WTS_SCALETOREQUESTEDSIZE: the caller scales with its own resampler
-	const WTS_FLAGS flags = source == ThumbnailSource::CacheOnly ? WTS_INCACHEONLY : WTS_EXTRACT;
+	const WTS_FLAGS flags = source == ThumbnailSource::CacheOnly ? WTS_INCACHEONLY
+		: source == ThumbnailSource::CacheOrExtractWithoutStoring ? WTS_EXTRACT | WTS_EXTRACTDONOTCACHE
+		: WTS_EXTRACT;
 	ComPtr<ISharedBitmap> shared;
 	WTS_CACHEFLAGS cacheFlags = WTS_DEFAULT;
 	if (FAILED(cache->GetThumbnail(item.Get(), requestedSize, flags, &shared, &cacheFlags, nullptr)))

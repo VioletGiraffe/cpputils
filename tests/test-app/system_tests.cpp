@@ -148,6 +148,15 @@ TEST_CASE("systemThumbnail", "[system]")
 		CHECK(cached->width == bmpWidth);
 		CHECK(!cached->lowQuality);
 	}
+
+	SECTION("Extracted without storing: still not cached after the extraction")
+	{
+		writeTwoToneBmp(path, false, 0x00FF0000, 0x000000FF);
+		const auto thumbnail = systemThumbnail(path, 256, ThumbnailSource::CacheOrExtractWithoutStoring);
+		REQUIRE(thumbnail);
+		CHECK(thumbnail->width == bmpWidth);
+		CHECK(!systemThumbnail(path, 256, ThumbnailSource::CacheOnly));
+	}
 #else
 	SECTION("Cache only: always nothing on macOS")
 	{
@@ -160,6 +169,7 @@ TEST_CASE("systemThumbnail", "[system]")
 	SECTION("No file")
 	{
 		CHECK(!systemThumbnail(path, 256, ThumbnailSource::CacheOrExtract));
+		CHECK(!systemThumbnail(path, 256, ThumbnailSource::CacheOrExtractWithoutStoring));
 		CHECK(!systemThumbnail(path, 256, ThumbnailSource::CacheOnly));
 	}
 }
