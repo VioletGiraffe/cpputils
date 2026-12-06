@@ -3,6 +3,11 @@ cmake_minimum_required(VERSION 3.20)
 
 project(cpputils-tests LANGUAGES CXX)
 
+# cpputils has Objective-C++ sources on Apple: see its CMakeLists.txt
+if (APPLE)
+	enable_language(OBJCXX)
+endif()
+
 set(TARGET_NAME tests)
 
 # Listed in the order of SOURCES in test-app/test-app.pro, which must hold the same files.

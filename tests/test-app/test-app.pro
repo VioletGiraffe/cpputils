@@ -60,6 +60,8 @@ LIBS += \
 	-Lbin/$${OUTPUT_DIR} \ #same, but for CI
 	-lcpputils
 
+include($${PWD}/../../dependencies.pri)
+
 SOURCES += \
 	main.cpp \
 	cbackgroundtask_tests.cpp \

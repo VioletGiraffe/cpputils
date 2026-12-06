@@ -27,3 +27,7 @@ win*{
 		$$PWD/systemthumbnail_win.cpp \
 		$$PWD/primaryinstancechannel.cpp
 }
+
+mac*{
+	OBJECTIVE_SOURCES += $$PWD/systemthumbnail_mac.mm
+}

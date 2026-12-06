@@ -5,4 +5,6 @@
 mac*{
 	# storagespeed.cpp
 	LIBS += -framework IOKit -framework CoreFoundation
+	# systemthumbnail_mac.mm
+	LIBS += -framework QuickLookThumbnailing -framework CoreGraphics -framework Foundation
 }

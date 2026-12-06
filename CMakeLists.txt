@@ -1,7 +1,12 @@
-cmake_minimum_required(VERSION 3.15) # Has to be 3.15+ because of this: https://cmake.org/cmake/help/latest/policy/CMP0057.html
+cmake_minimum_required(VERSION 3.16) # 3.15+ for https://cmake.org/cmake/help/latest/policy/CMP0057.html, 3.16+ for OBJCXX
 
 set(TARGET_NAME cpputils)
 project(${TARGET_NAME} LANGUAGES CXX)
+
+# A project that builds cpputils as a subdirectory must enable OBJCXX too: CMake requires it in the top directory of every target that links it
+if (APPLE)
+	enable_language(OBJCXX)
+endif()
 
 set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
 
@@ -62,8 +67,13 @@ if (WIN32)
 endif()
 
 if (APPLE)
-	# storagespeed.cpp; PUBLIC because the static lib defers the actual linking to the consumer
-	target_link_libraries(${TARGET_NAME} PUBLIC "-framework IOKit" "-framework CoreFoundation")
+	target_sources(${TARGET_NAME} PRIVATE
+		system/systemthumbnail_mac.mm
+	)
+
+	# PUBLIC because the static lib defers the actual linking to the consumer
+	target_link_libraries(${TARGET_NAME} PUBLIC "-framework IOKit" "-framework CoreFoundation") # storagespeed.cpp
+	target_link_libraries(${TARGET_NAME} PUBLIC "-framework QuickLookThumbnailing" "-framework CoreGraphics" "-framework Foundation") # systemthumbnail_mac.mm
 endif()
 
 # Add include directories

@@ -2,6 +2,7 @@
 #include "shellextension.hpp"
 #include "shellidlist.hpp"
 #include "../assert/advanced_assert.h"
+#include "utility/on_scope_exit.hpp"
 
 #include <Windows.h>
 #include <ShObjIdl.h>
@@ -65,6 +66,13 @@ bool hasThumbnailProvider(const std::filesystem::path& path)
 std::optional<SystemThumbnail> systemThumbnail(const std::filesystem::path& path, const uint32_t requestedSize, const ThumbnailSource source)
 {
 	assert_debug_only(path.is_absolute());
+
+	// Either apartment works: a thread already in one keeps it. Declared before the COM objects, so they are released first.
+	const HRESULT comInitialized = ::CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+	EXEC_ON_SCOPE_EXIT([comInitialized] {
+		if (SUCCEEDED(comInitialized))
+			::CoUninitialize();
+	});
 
 	ComPtr<IShellItem> item;
 	if (FAILED(shellItemForPath(path.c_str(), &item)))
