@@ -6,6 +6,7 @@ HEADERS += \
 	$$PWD/shellcontextmenu.hpp \
 	$$PWD/shellextension.hpp \
 	$$PWD/shellidlist.hpp \
+	$$PWD/shellwords.hpp \
 	$$PWD/systemthumbnail.hpp \
 	$$PWD/primaryinstancechannel.hpp \
 	$$PWD/storagespeed.hpp \
@@ -16,7 +17,8 @@ SOURCES += \
 	$$PWD/consoleapplicationexithandler.cpp \
 	$$PWD/timing.cpp \
 	$$PWD/storagespeed.cpp \
-	$$PWD/cpuinfo.cpp
+	$$PWD/cpuinfo.cpp \
+	$$PWD/shellwords.cpp
 
 win*{
 	SOURCES += \
