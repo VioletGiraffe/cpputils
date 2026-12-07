@@ -1,5 +1,13 @@
 #pragma once
 
+// Declared on every platform: qtutils' freedesktop.org thumbnails take it too
+enum class ThumbnailSource {
+	CacheOnly, // Always empty on macOS: Quick Look has no lookup that does not generate on a miss
+	CacheOrExtract, // Runs the file type's thumbnail provider on a cache miss, and caches the result: can take hundreds of ms (video)
+	// As CacheOrExtract, but an extracted thumbnail is not cached. The same as CacheOrExtract on macOS: Quick Look has no such request.
+	CacheOrExtractWithoutStoring
+};
+
 #if defined _WIN32 || defined __APPLE__
 #include <cstdint>
 #include <filesystem>
@@ -11,13 +19,6 @@ struct SystemThumbnail
 	uint32_t width = 0, height = 0;
 	std::vector<uint32_t> pixels; // Top-down rows without padding, 0xAARRGGBB premultiplied: QImage::Format_ARGB32_Premultiplied
 	bool lowQuality = false; // Served from a smaller cached size than requested: a fresh extraction may give a larger image. Never on macOS.
-};
-
-enum class ThumbnailSource {
-	CacheOnly, // Always empty on macOS: Quick Look has no lookup that does not generate on a miss
-	CacheOrExtract, // Runs the file type's thumbnail provider on a cache miss, and caches the result: can take hundreds of ms (video)
-	// As CacheOrExtract, but an extracted thumbnail is not cached. The same as CacheOrExtract on macOS: Quick Look has no such request.
-	CacheOrExtractWithoutStoring
 };
 
 #ifdef _WIN32
