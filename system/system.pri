@@ -10,7 +10,8 @@ HEADERS += \
 	$$PWD/systemthumbnail.hpp \
 	$$PWD/primaryinstancechannel.hpp \
 	$$PWD/storagespeed.hpp \
-	$$PWD/cpuinfo.hpp
+	$$PWD/cpuinfo.hpp \
+	$$PWD/memoryinfo.hpp
 
 SOURCES += \
 	$$PWD/processfilepath.cpp \
@@ -18,6 +19,7 @@ SOURCES += \
 	$$PWD/timing.cpp \
 	$$PWD/storagespeed.cpp \
 	$$PWD/cpuinfo.cpp \
+	$$PWD/memoryinfo.cpp \
 	$$PWD/shellwords.cpp
 
 win*{

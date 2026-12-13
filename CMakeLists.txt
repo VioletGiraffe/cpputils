@@ -53,6 +53,7 @@ target_sources(${TARGET_NAME} PRIVATE
 		system/timing.cpp
 		system/storagespeed.cpp
 		system/cpuinfo.cpp
+		system/memoryinfo.cpp
 		system/shellwords.cpp
 	)
 
