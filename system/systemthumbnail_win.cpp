@@ -1,6 +1,7 @@
 #include "systemthumbnail.hpp"
 #include "shellextension.hpp"
 #include "shellidlist.hpp"
+#include "win_utils.hpp"
 #include "../assert/advanced_assert.h"
 #include "utility/on_scope_exit.hpp"
 
@@ -11,6 +12,8 @@
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <cstdio>
+#include <utility>
 
 #pragma comment(lib, "gdi32.lib")
 #pragma comment(lib, "ole32.lib")
@@ -19,6 +22,33 @@
 using Microsoft::WRL::ComPtr;
 
 namespace {
+
+// The thumbnail cache's own codes: the system has no text for them
+constexpr std::pair<HRESULT, const char*> thumbnailCacheErrors[]{
+	{ WTS_E_FAILEDEXTRACTION, "WTS_E_FAILEDEXTRACTION" },
+	{ WTS_E_EXTRACTIONTIMEDOUT, "WTS_E_EXTRACTIONTIMEDOUT" },
+	{ WTS_E_SURROGATEUNAVAILABLE, "WTS_E_SURROGATEUNAVAILABLE" },
+	{ WTS_E_FASTEXTRACTIONNOTSUPPORTED, "WTS_E_FASTEXTRACTIONNOTSUPPORTED" },
+	{ WTS_E_DATAFILEUNAVAILABLE, "WTS_E_DATAFILEUNAVAILABLE" },
+	{ WTS_E_EXTRACTIONPENDING, "WTS_E_EXTRACTIONPENDING" },
+	{ WTS_E_EXTRACTIONBLOCKED, "WTS_E_EXTRACTIONBLOCKED" },
+	{ WTS_E_NOSTORAGEPROVIDERTHUMBNAILHANDLER, "WTS_E_NOSTORAGEPROVIDERTHUMBNAILHANDLER" },
+};
+
+// The code and its name or system text, such as "0x80004001 Not implemented"; the code alone when it has neither
+std::string hresultText(const HRESULT hr)
+{
+	char code[16];
+	std::snprintf(code, sizeof code, "0x%08lX", static_cast<unsigned long>(hr));
+	const auto known = std::ranges::find(thumbnailCacheErrors, hr, &std::pair<HRESULT, const char*>::first);
+	const std::string text = known != std::end(thumbnailCacheErrors) ? std::string{ known->second } : ErrorStringFromHRESULT(hr);
+	return text.empty() ? std::string{ code } : std::string{ code } + ' ' + text;
+}
+
+std::unexpected<std::string> failure(const char* step, const HRESULT hr)
+{
+	return std::unexpected{ std::string{ step } + ": " + hresultText(hr) };
+}
 
 // GetObject reports a positive (bottom-up) height for thumbnails stored either way; GetDIBits converts by the actual row order
 bool readTopDownPixels(const HBITMAP bitmap, SystemThumbnail& thumbnail) noexcept
@@ -63,7 +93,7 @@ bool hasThumbnailProvider(const std::filesystem::path& path)
 	return inProcessShellExtension(extension, __uuidof(IThumbnailProvider)) || inProcessShellExtension(extension, __uuidof(IExtractImage));
 }
 
-std::optional<SystemThumbnail> systemThumbnail(const std::filesystem::path& path, const uint32_t requestedSize, const ThumbnailSource source)
+std::expected<SystemThumbnail, std::string> systemThumbnail(const std::filesystem::path& path, const uint32_t requestedSize, const ThumbnailSource source)
 {
 	assert_debug_only(path.is_absolute());
 
@@ -75,12 +105,12 @@ std::optional<SystemThumbnail> systemThumbnail(const std::filesystem::path& path
 	});
 
 	ComPtr<IShellItem> item;
-	if (FAILED(shellItemForPath(path.c_str(), &item)))
-		return std::nullopt;
+	if (const HRESULT hr = shellItemForPath(path.c_str(), &item); FAILED(hr))
+		return failure("no shell item for the file", hr);
 
 	ComPtr<IThumbnailCache> cache;
-	if (FAILED(::CoCreateInstance(CLSID_LocalThumbnailCache, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&cache))))
-		return std::nullopt;
+	if (const HRESULT hr = ::CoCreateInstance(CLSID_LocalThumbnailCache, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&cache)); FAILED(hr))
+		return failure("no thumbnail cache", hr);
 
 	// No WTS_SCALETOREQUESTEDSIZE: the caller scales with its own resampler
 	const WTS_FLAGS flags = source == ThumbnailSource::CacheOnly ? WTS_INCACHEONLY
@@ -88,15 +118,19 @@ std::optional<SystemThumbnail> systemThumbnail(const std::filesystem::path& path
 		: WTS_EXTRACT;
 	ComPtr<ISharedBitmap> shared;
 	WTS_CACHEFLAGS cacheFlags = WTS_DEFAULT;
-	if (FAILED(cache->GetThumbnail(item.Get(), requestedSize, flags, &shared, &cacheFlags, nullptr)))
-		return std::nullopt;
+	if (const HRESULT hr = cache->GetThumbnail(item.Get(), requestedSize, flags, &shared, &cacheFlags, nullptr); FAILED(hr))
+		return failure(source == ThumbnailSource::CacheOnly ? "not in the thumbnail cache" : "no thumbnail extracted", hr);
 
 	WTS_ALPHATYPE alphaType = WTSAT_UNKNOWN;
 	HBITMAP bitmap = nullptr; // Owned by shared
+	if (const HRESULT hr = shared->GetFormat(&alphaType); FAILED(hr))
+		return failure("unreadable thumbnail format", hr);
+	if (const HRESULT hr = shared->GetSharedBitmap(&bitmap); FAILED(hr))
+		return failure("unreadable thumbnail bitmap", hr);
+
 	BITMAP bitmapInfo{};
-	if (FAILED(shared->GetFormat(&alphaType)) || FAILED(shared->GetSharedBitmap(&bitmap)) || !::GetObjectW(bitmap, sizeof bitmapInfo, &bitmapInfo)
-		|| bitmapInfo.bmWidth <= 0 || bitmapInfo.bmHeight <= 0)
-		return std::nullopt;
+	if (!::GetObjectW(bitmap, sizeof bitmapInfo, &bitmapInfo) || bitmapInfo.bmWidth <= 0 || bitmapInfo.bmHeight <= 0)
+		return std::unexpected{ std::string{ "unreadable thumbnail bitmap size" } };
 
 	SystemThumbnail thumbnail;
 	thumbnail.width = static_cast<uint32_t>(bitmapInfo.bmWidth);
@@ -104,7 +138,7 @@ std::optional<SystemThumbnail> systemThumbnail(const std::filesystem::path& path
 	thumbnail.pixels.resize(static_cast<size_t>(thumbnail.width) * thumbnail.height);
 	thumbnail.lowQuality = (cacheFlags & WTS_LOWQUALITY) != 0;
 	if (!readTopDownPixels(bitmap, thumbnail))
-		return std::nullopt;
+		return std::unexpected{ std::string{ "unreadable thumbnail pixels" } };
 
 	// WTSAT_ARGB is straight alpha: measured on the photo and theme providers.
 	// WTSAT_UNKNOWN is treated as having alpha unless every alpha byte is 0, which would make the image invisible.

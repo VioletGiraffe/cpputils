@@ -166,11 +166,17 @@ TEST_CASE("systemThumbnail", "[system]")
 	}
 #endif
 
-	SECTION("No file")
+	SECTION("No file: a failure with a reason")
 	{
-		CHECK(!systemThumbnail(path, 256, ThumbnailSource::CacheOrExtract));
-		CHECK(!systemThumbnail(path, 256, ThumbnailSource::CacheOrExtractWithoutStoring));
-		CHECK(!systemThumbnail(path, 256, ThumbnailSource::CacheOnly));
+		for (const ThumbnailSource source : { ThumbnailSource::CacheOrExtract, ThumbnailSource::CacheOrExtractWithoutStoring, ThumbnailSource::CacheOnly })
+		{
+			const auto thumbnail = systemThumbnail(path, 256, source);
+			REQUIRE(!thumbnail);
+			CHECK(!thumbnail.error().empty());
+#ifdef _WIN32
+			CHECK(thumbnail.error().find("0x") != std::string::npos); // The failing step's HRESULT
+#endif
+		}
 	}
 }
 #endif

@@ -27,13 +27,13 @@ bool readPremultipliedPixels(const CGImageRef image, SystemThumbnail& thumbnail)
 
 } // namespace
 
-std::optional<SystemThumbnail> systemThumbnail(const std::filesystem::path& path, const uint32_t requestedSize, const ThumbnailSource source)
+std::expected<SystemThumbnail, std::string> systemThumbnail(const std::filesystem::path& path, const uint32_t requestedSize, const ThumbnailSource source)
 {
 	assert_debug_only(path.is_absolute());
 
 	// Quick Look generates on a cache miss even when the request is cancelled at once (measured)
 	if (source == ThumbnailSource::CacheOnly)
-		return std::nullopt;
+		return std::unexpected{ std::string{ "not in the thumbnail cache: Quick Look has no cache-only lookup" } };
 
 	@autoreleasepool
 	{
@@ -43,10 +43,13 @@ std::optional<SystemThumbnail> systemThumbnail(const std::filesystem::path& path
 			size:CGSizeMake(requestedSize, requestedSize) scale:1 representationTypes:QLThumbnailGenerationRequestRepresentationTypeThumbnail];
 
 		__block CGImageRef answeredImage = nullptr;
+		__block std::string answeredError;
 		const dispatch_semaphore_t answer = ::dispatch_semaphore_create(0);
-		[QLThumbnailGenerator.sharedGenerator generateBestRepresentationForRequest:request completionHandler:^(QLThumbnailRepresentation* representation, NSError*) {
+		[QLThumbnailGenerator.sharedGenerator generateBestRepresentationForRequest:request completionHandler:^(QLThumbnailRepresentation* representation, NSError* error) {
 			if (representation)
 				answeredImage = ::CGImageRetain(representation.CGImage);
+			else if (const char* const description = error.localizedDescription.UTF8String)
+				answeredError = description;
 			::dispatch_semaphore_signal(answer);
 		}];
 		::dispatch_semaphore_wait(answer, DISPATCH_TIME_FOREVER);
@@ -55,7 +58,7 @@ std::optional<SystemThumbnail> systemThumbnail(const std::filesystem::path& path
 
 		CGImageRef const image = answeredImage;
 		if (!image)
-			return std::nullopt;
+			return std::unexpected{ answeredError.empty() ? std::string{ "Quick Look made no thumbnail" } : "Quick Look made no thumbnail: " + answeredError };
 
 		EXEC_ON_SCOPE_EXIT([image] { ::CGImageRelease(image); });
 		SystemThumbnail thumbnail;
@@ -63,7 +66,7 @@ std::optional<SystemThumbnail> systemThumbnail(const std::filesystem::path& path
 		thumbnail.height = static_cast<uint32_t>(::CGImageGetHeight(image));
 		thumbnail.pixels.resize(static_cast<size_t>(thumbnail.width) * thumbnail.height);
 		if (thumbnail.width == 0 || thumbnail.height == 0 || !readPremultipliedPixels(image, thumbnail))
-			return std::nullopt;
+			return std::unexpected{ std::string{ "unreadable thumbnail image" } };
 
 		return thumbnail;
 	}

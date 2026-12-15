@@ -2,7 +2,7 @@
 
 // Declared on every platform: qtutils' freedesktop.org thumbnails take it too
 enum class ThumbnailSource {
-	CacheOnly, // Always empty on macOS: Quick Look has no lookup that does not generate on a miss
+	CacheOnly, // Always fails on macOS: Quick Look has no lookup that does not generate on a miss
 	CacheOrExtract, // Runs the file type's thumbnail provider on a cache miss, and caches the result: can take hundreds of ms (video)
 	// As CacheOrExtract, but an extracted thumbnail is not cached. The same as CacheOrExtract on macOS: Quick Look has no such request.
 	CacheOrExtractWithoutStoring
@@ -10,8 +10,9 @@ enum class ThumbnailSource {
 
 #if defined _WIN32 || defined __APPLE__
 #include <cstdint>
+#include <expected>
 #include <filesystem>
-#include <optional>
+#include <string>
 #include <vector>
 
 struct SystemThumbnail
@@ -32,8 +33,9 @@ struct SystemThumbnail
 // The image's size, never larger than the source's own:
 //   Windows - the cache's stored size, not scaled to requestedSize. The cache stores at most 2560 px: a larger request is extracted on every call.
 //   macOS - scaled down to fit in requestedSize
-// Empty when the file has no thumbnail, or with CacheOnly when none is cached.
+// Fails when the file has no thumbnail, or with CacheOnly when none is cached. The error is the reason, in English, for logs:
+// on Windows the failing step and its HRESULT, on macOS Quick Look's error.
 // macOS: a cache hit takes a few ms, and a file type without a provider fails within a few ms (measured).
 // macOS: providers also render text files, and can return a generic placeholder, such as a music note for audio without cover art.
-[[nodiscard]] std::optional<SystemThumbnail> systemThumbnail(const std::filesystem::path& path, uint32_t requestedSize, ThumbnailSource source);
+[[nodiscard]] std::expected<SystemThumbnail, std::string> systemThumbnail(const std::filesystem::path& path, uint32_t requestedSize, ThumbnailSource source);
 #endif
