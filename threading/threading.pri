@@ -1,4 +1,5 @@
 HEADERS += \
+    $$PWD/call_and_wait.h \
     $$PWD/cbackgroundtask.h \
     $$PWD/cconsumerblockingqueue.h \
     $$PWD/cexecutionqueue.h \

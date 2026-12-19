@@ -64,6 +64,7 @@ include($${PWD}/../../dependencies.pri)
 
 SOURCES += \
 	main.cpp \
+	call_and_wait_tests.cpp \
 	cbackgroundtask_tests.cpp \
 	cinterruptablethread_tests.cpp \
 	execution_queue_tests.cpp \

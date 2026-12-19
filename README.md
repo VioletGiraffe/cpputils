@@ -73,6 +73,7 @@ Detects whether the current process is being debugged on Windows and `/proc`-bas
 
 | Header | Facility |
 |---|---|
+| `threading/call_and_wait.h` | `callAndWait<T>(start)`: calls a callback-based asynchronous function and blocks until its callback, called once on any thread, delivers the result. |
 | `threading/cconsumerblockingqueue.h` | Bounded, thread-safe deque with blocking and non-blocking push/pop, timed waits, predicate wakeups, removal, inspection, and shutdown notification. |
 | `threading/cexecutionqueue.h` | Thread-safe queue of move-only callbacks for deferred or cross-thread execution. A tag replaces older queued work with the same tag; execution can consume one item or the entry-time backlog and contains task exceptions. |
 | `threading/cinterruptablethread.h` | Named owned thread whose payload receives a cancellation flag; destruction requests cancellation and joins, and uncaught payload exceptions are logged. |
