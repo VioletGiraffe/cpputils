@@ -8,6 +8,8 @@
 #include <thread>
 #include <utility>
 
+#include <stddef.h>
+
 template <typename T>
 class CConsumerBlockingQueue
 {

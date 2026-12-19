@@ -4,6 +4,7 @@ HEADERS += \
     $$PWD/cconsumerblockingqueue.h \
     $$PWD/cexecutionqueue.h \
     $$PWD/cperiodicexecutionthread.h \
+    $$PWD/creusableobjectpool.h \
     $$PWD/cthreadpool.h \
     $$PWD/cinterruptablethread.h \
     $$PWD/thread_helpers.h

@@ -70,6 +70,7 @@ SOURCES += \
 	execution_queue_tests.cpp \
 	memory_functions_tests.cpp \
 	primaryinstancechannel_tests.cpp \
+	reusable_object_pool_tests.cpp \
 	shellwords_tests.cpp \
 	storagespeed_tests.cpp \
 	system_tests.cpp \

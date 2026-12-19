@@ -27,6 +27,8 @@ RESTORE_COMPILER_WARNINGS
 #include <utility>
 #include <vector>
 
+#include <stddef.h>
+
 STORE_COMPILER_WARNINGS
 DISABLE_MSVC_WARNING(4324) // structure was padded due to alignment specifier
 
