@@ -831,13 +831,14 @@ TEST_CASE("enqueue under a tag whose retire() is in progress is dropped", "[thre
 // - task latency: one task in flight on an idle pool - the full wake-path round trip, not throughput.
 // - work stealing: all heavy tasks deliberately piled onto ONE lane; drain time near the ideal parallel time
 //   demonstrates stealing works, and a steal-path regression would show as an ~nWorkers-fold jump.
+// The cases carry no [threadpool] tag: a spec naming any tag of a hidden case runs that case.
 
-TEST_CASE("Benchmark - single thread", "[.][threadpool][benchmark]")
+TEST_CASE("Benchmark - single thread", "[.][benchmark]")
 {
 	bench(1);
 }
 
-TEST_CASE("Benchmark - multi thread", "[.][threadpool][benchmark]")
+TEST_CASE("Benchmark - multi thread", "[.][benchmark]")
 {
 	const auto hw = std::thread::hardware_concurrency();
 	const auto nThreads = std::max(2u, hw - 1);
@@ -845,14 +846,14 @@ TEST_CASE("Benchmark - multi thread", "[.][threadpool][benchmark]")
 	bench(nThreads);
 }
 
-TEST_CASE("Benchmark - hyper thread", "[.][threadpool][benchmark]")
+TEST_CASE("Benchmark - hyper thread", "[.][benchmark]")
 {
 	const auto nThreads = 4 * std::thread::hardware_concurrency();
 	::printf("Threads: %d\n", nThreads);
 	bench(nThreads);
 }
 
-TEST_CASE("Benchmark - multi-producer", "[.][threadpool][benchmark]")
+TEST_CASE("Benchmark - multi-producer", "[.][benchmark]")
 {
 	const auto hw = std::thread::hardware_concurrency();
 	const uint32_t nProducers = std::max(2u, hw / 2);
@@ -888,7 +889,7 @@ TEST_CASE("Benchmark - multi-producer", "[.][threadpool][benchmark]")
 	};
 }
 
-TEST_CASE("Benchmark - saturated pool", "[.][threadpool][benchmark]")
+TEST_CASE("Benchmark - saturated pool", "[.][benchmark]")
 {
 	const uint32_t nWorkers = std::max(2u, std::thread::hardware_concurrency() - 1);
 	// The regime the enqueue fast path is designed for: one producer outruns the drain, so a backlog builds
@@ -920,7 +921,7 @@ TEST_CASE("Benchmark - saturated pool", "[.][threadpool][benchmark]")
 	};
 }
 
-TEST_CASE("Benchmark - parallelFor", "[.][threadpool][benchmark]")
+TEST_CASE("Benchmark - parallelFor", "[.][benchmark]")
 {
 	const uint32_t nWorkers = std::max(2u, std::thread::hardware_concurrency() - 1);
 	const uint32_t iterationsPerUs = spinIterationsPerMicrosecond();
@@ -954,7 +955,7 @@ TEST_CASE("Benchmark - parallelFor", "[.][threadpool][benchmark]")
 	};
 }
 
-TEST_CASE("Benchmark - task latency", "[.][threadpool][benchmark]")
+TEST_CASE("Benchmark - task latency", "[.][benchmark]")
 {
 	// Latency, not throughput: one task in flight at a time on an otherwise idle pool. Every iteration pays the
 	// full wake path - notify, worker wakes from the condvar, pop, run, promise fulfilled, caller resumes. The
@@ -969,7 +970,7 @@ TEST_CASE("Benchmark - task latency", "[.][threadpool][benchmark]")
 	};
 }
 
-TEST_CASE("Benchmark - work stealing", "[.][threadpool][benchmark]")
+TEST_CASE("Benchmark - work stealing", "[.][benchmark]")
 {
 	// enqueue() assigns lanes round-robin with stride 1, so a heavy task posted every nWorkers-th enqueue lands
 	// on the SAME lane every time: all the heavy work piles onto one victim lane, and once the trivial fillers
