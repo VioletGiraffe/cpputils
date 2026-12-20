@@ -79,9 +79,9 @@ public:
 	// Tag must be non-zero.
 	void retire(uint64_t tag);
 
-	// Returns the resulting length of the queue the task was pushed to
+	// Returns false when the tag is retiring: the task is dropped unrun
 	template <typename F>
-	size_t enqueue(F&& task, uint64_t tag = 0)
+	bool enqueue(F&& task, uint64_t tag = 0)
 	{
 		State& state = *_state;
 		const uint32_t index = state.laneSelectorMod.mod(state.laneSelector.value.fetch_add(1, std::memory_order_relaxed));
@@ -94,7 +94,7 @@ public:
 
 			assert_debug_only(!tagState->retired); // Enqueuing after the owner has begun retiring is a lifetime bug
 			if (tagState->retired)
-				return 0;
+				return false;
 
 			++tagState->outstandingTaskCount;
 			taggedTask.tagState = tagState;
@@ -103,10 +103,9 @@ public:
 		// Incremented BEFORE the push: a task stolen (and decremented) before its own increment would underflow
 		// the count. The transient overcount only costs a parked worker one wasted wakeup+rescan.
 		++state.queuedCount.value;
-		size_t queueLength;
 		try
 		{
-			queueLength = state.queues[index].push(std::move(taggedTask));
+			state.queues[index].push(std::move(taggedTask));
 		}
 		catch (...)
 		{
@@ -124,7 +123,7 @@ public:
 			std::lock_guard lock(state.idleMutex);
 			state.idleCv.notify_one();
 		}
-		return queueLength;
+		return true;
 	}
 
 	// A throwing task leaves the future with std::future_error (broken_promise), not the task's exception

@@ -799,13 +799,13 @@ TEST_CASE("enqueue under a tag whose retire() is in progress is dropped", "[thre
 
 	auto retirement = std::async(std::launch::async, [&pool] { pool.retire(tag); });
 
-	// retire() sets retired == true almost immediately; retry until an enqueue reports the drop (returns 0).
+	// retire() sets retired == true almost immediately; retry until an enqueue reports the drop (returns false).
 	std::shared_ptr<std::atomic_bool> droppedTaskRan;
 	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
 	while (std::chrono::steady_clock::now() < deadline)
 	{
 		auto ran = std::make_shared<std::atomic_bool>(false);
-		if (pool.enqueue([ran] { *ran = true; }, tag) == 0)
+		if (!pool.enqueue([ran] { *ran = true; }, tag))
 		{
 			droppedTaskRan = ran;
 			break;
