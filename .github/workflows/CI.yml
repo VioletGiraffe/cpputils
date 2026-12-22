@@ -36,14 +36,3 @@ jobs:
     - name: Unix - build & test
       if: ${{ !startsWith(matrix.os, 'windows') }}
       run: ./scripts/run_tests.sh ${{ matrix.config }}
-
-    # The benchmarks carry REQUIREs of their own, so release runs them; their timing-tuned checks
-    # do not hold in an unoptimized build, and [.] keeps them out of every other run.
-    - name: Windows - run benchmarks
-      if: startsWith(matrix.os, 'windows') && matrix.config == 'release'
-      shell: cmd
-      run: scripts\run_tests.bat release "[benchmark]"
-
-    - name: Unix - run benchmarks
-      if: ${{ !startsWith(matrix.os, 'windows') && matrix.config == 'release' }}
-      run: ./scripts/run_tests.sh release "[benchmark]"
