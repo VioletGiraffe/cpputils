@@ -245,10 +245,10 @@ void setThreadName(const char *asciiName)
 	if (func == nullptr)
 		return;
 
-	WCHAR multibyteName[256];
-	const auto nChars = ::MultiByteToWideChar(CP_UTF8, 0, asciiName, -1, multibyteName, static_cast<int>(std::size(multibyteName)));
-	multibyteName[nChars] = 0;
-	func(::GetCurrentThread(), multibyteName);
+	WCHAR wideName[256];
+	// Returns 0 if the name and its terminating null do not fit
+	if (::MultiByteToWideChar(CP_UTF8, 0, asciiName, -1, wideName, static_cast<int>(std::size(wideName))) != 0)
+		func(::GetCurrentThread(), wideName);
 }
 
 #elif defined __APPLE__

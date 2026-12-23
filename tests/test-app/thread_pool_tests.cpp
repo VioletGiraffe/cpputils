@@ -17,8 +17,13 @@ RESTORE_COMPILER_WARNINGS
 #include <memory>
 #include <sstream>
 #include <stdexcept>
+#include <string>
 #include <thread>
 #include <vector>
+
+#ifdef _WIN32
+#include <Windows.h>
+#endif
 
 TEST_CASE("CpuCount test", "[threadpool]")
 {
@@ -36,6 +41,30 @@ TEST_CASE("CpuCount test", "[threadpool]")
 	REQUIRE(count.efficiencyCoreCount() + count.performanceCoreCount() == count.physicalCoreCount());
 	REQUIRE(count.logicalProcessorCount() >= count.physicalCoreCount());
 }
+
+#ifdef _WIN32
+TEST_CASE("setThreadName sets a name up to the length of its buffer", "[thread_helpers]")
+{
+	const auto nameAfterSetting = [](const size_t length) {
+		std::wstring result;
+		std::thread([&] {
+			setThreadName("before");
+			setThreadName(std::string(length, 'a'));
+			if (PWSTR name = nullptr; SUCCEEDED(::GetThreadDescription(::GetCurrentThread(), &name)))
+			{
+				result = name;
+				::LocalFree(name);
+			}
+		}).join();
+		return result;
+	};
+
+	CHECK(nameAfterSetting(0).empty());
+	CHECK(nameAfterSetting(10) == std::wstring(10, L'a'));
+	CHECK(nameAfterSetting(255) == std::wstring(255, L'a')); // With its null, fills the buffer
+	CHECK(nameAfterSetting(256) == L"before");
+}
+#endif
 
 TEST_CASE("thread pool construction and destruction", "[threadpool]")
 {
