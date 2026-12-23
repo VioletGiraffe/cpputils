@@ -1,4 +1,6 @@
 HEADERS += \
+	$$PWD/appimage.hpp \
+	$$PWD/commandlink.hpp \
 	$$PWD/processfilepath.hpp \
 	$$PWD/consoleapplicationexithandler.h \
 	$$PWD/timing.h \
@@ -14,6 +16,7 @@ HEADERS += \
 	$$PWD/memoryinfo.hpp
 
 SOURCES += \
+	$$PWD/appimage.cpp \
 	$$PWD/processfilepath.cpp \
 	$$PWD/consoleapplicationexithandler.cpp \
 	$$PWD/timing.cpp \
@@ -32,6 +35,14 @@ win*{
 		$$PWD/primaryinstancechannel.cpp
 }
 
+mac*|linux*|freebsd {
+	SOURCES += $$PWD/commandlink.cpp
+}
+
 mac*{
-	OBJECTIVE_SOURCES += $$PWD/systemthumbnail_mac.mm
+	HEADERS += $$PWD/commandlink_mac.hpp
+
+	OBJECTIVE_SOURCES += \
+		$$PWD/commandlink_mac.mm \
+		$$PWD/systemthumbnail_mac.mm
 }

@@ -102,6 +102,8 @@ Detects whether the current process is being debugged on Windows and `/proc`-bas
 
 | Header | Facility |
 |---|---|
+| `system/appimage.hpp` | Returns the AppImage file the process runs from; empty when it runs from none, always so outside Linux. |
+| `system/commandlink.hpp` | Linux, FreeBSD and macOS: installs a terminal command as a symbolic link in `~/.local/bin` or `/usr/local/bin`, never replacing a link or file that works; asks for administrator credentials on macOS where needed. Also checks whether a folder is on PATH. |
 | `system/processfilepath.hpp` | Returns the current executable path as a wide string on Windows, Linux, and macOS; the result is not guaranteed absolute or canonical. |
 | `system/consoleapplicationexithandler.h` | Registers a callback for Windows console close, Ctrl-C, break, logoff, and shutdown events. Other platforms currently retain the callback but install no OS handler. |
 | `system/storagespeed.hpp` | Thread-safe, per-volume cached classification into fast random-access storage or slow/unknown storage, using native Windows, Linux, and macOS metadata. |

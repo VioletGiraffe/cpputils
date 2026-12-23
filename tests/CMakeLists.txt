@@ -16,6 +16,7 @@ add_executable(${TARGET_NAME}
 	test-app/call_and_wait_tests.cpp
 	test-app/cbackgroundtask_tests.cpp
 	test-app/cinterruptablethread_tests.cpp
+	test-app/commandlink_tests.cpp
 	test-app/execution_queue_tests.cpp
 	test-app/memory_functions_tests.cpp
 	test-app/primaryinstancechannel_tests.cpp

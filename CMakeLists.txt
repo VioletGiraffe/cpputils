@@ -48,6 +48,7 @@ endif()
 
 target_sources(${TARGET_NAME} PRIVATE
 		timing/profiler.cpp
+		system/appimage.cpp
 		system/processfilepath.cpp
 		system/consoleapplicationexithandler.cpp
 		system/timing.cpp
@@ -68,14 +69,21 @@ if (WIN32)
 	)
 endif()
 
+if (UNIX)
+	target_sources(${TARGET_NAME} PRIVATE
+		system/commandlink.cpp
+	)
+endif()
+
 if (APPLE)
 	target_sources(${TARGET_NAME} PRIVATE
+		system/commandlink_mac.mm
 		system/systemthumbnail_mac.mm
 	)
 
 	# PUBLIC because the static lib defers the actual linking to the consumer
 	target_link_libraries(${TARGET_NAME} PUBLIC "-framework IOKit" "-framework CoreFoundation") # storagespeed.cpp
-	target_link_libraries(${TARGET_NAME} PUBLIC "-framework QuickLookThumbnailing" "-framework CoreGraphics" "-framework Foundation") # systemthumbnail_mac.mm
+	target_link_libraries(${TARGET_NAME} PUBLIC "-framework QuickLookThumbnailing" "-framework CoreGraphics" "-framework Foundation") # systemthumbnail_mac.mm, commandlink_mac.mm
 endif()
 
 # Add include directories

@@ -67,6 +67,7 @@ SOURCES += \
 	call_and_wait_tests.cpp \
 	cbackgroundtask_tests.cpp \
 	cinterruptablethread_tests.cpp \
+	commandlink_tests.cpp \
 	execution_queue_tests.cpp \
 	memory_functions_tests.cpp \
 	primaryinstancechannel_tests.cpp \

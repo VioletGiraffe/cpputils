@@ -4,7 +4,15 @@ DISABLE_COMPILER_WARNINGS
 #include "3rdparty/catch2/catch.hpp"
 RESTORE_COMPILER_WARNINGS
 
+#include "system/appimage.hpp"
 #include "system/cpuinfo.hpp"
+
+#ifdef __linux__
+#include "system/processfilepath.hpp"
+
+#include <cstdlib>
+#include <filesystem>
+#endif
 
 #if defined _WIN32 || defined __APPLE__
 #include "system/systemthumbnail.hpp"
@@ -26,6 +34,28 @@ TEST_CASE("cpuModelName", "[system]")
 	INFO(name);
 	CHECK(!name.empty());
 }
+
+TEST_CASE("runningAppImagePath is empty outside an AppImage", "[system]")
+{
+	CHECK(runningAppImagePath().empty());
+}
+
+#ifdef __linux__
+TEST_CASE("runningAppImagePath needs the executable inside the folder of the AppImage", "[system]")
+{
+	::setenv("APPIMAGE", "/apps/App.AppImage", 1);
+	CHECK(runningAppImagePath().empty());
+
+	::setenv("APPDIR", processFilePath().parent_path().c_str(), 1);
+	CHECK(runningAppImagePath() == "/apps/App.AppImage");
+
+	::setenv("APPDIR", "/usr/bin", 1);
+	CHECK(runningAppImagePath().empty());
+
+	::unsetenv("APPIMAGE");
+	::unsetenv("APPDIR");
+}
+#endif
 
 #if defined _WIN32 || defined __APPLE__
 namespace {
