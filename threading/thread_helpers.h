@@ -34,6 +34,7 @@ private:
 	std::vector<CpuPerformanceClass> _performanceClasses;
 };
 
+// A name that is too long is ignored on Windows (over 255 UTF-16 code units) and macOS (over 63 bytes), and cut to 15 bytes on Linux
 void setThreadName(const char* asciiName);
 
 inline void setThreadName(const std::string& str)
