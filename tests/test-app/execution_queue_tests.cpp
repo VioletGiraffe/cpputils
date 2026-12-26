@@ -7,8 +7,10 @@ RESTORE_COMPILER_WARNINGS
 #include "threading/cexecutionqueue.h"
 
 #include <memory>
+#include <random>
 #include <stdexcept>
 #include <thread>
+#include <utility>
 #include <vector>
 
 TEST_CASE("Execution queue runs untagged tasks in FIFO order", "[executionqueue]")
@@ -190,4 +192,74 @@ TEST_CASE("Execution queue isolates a throwing task and runs the rest of the bat
 
 	queue.exec();
 	REQUIRE(executedAfterThrow == 1);
+}
+
+TEST_CASE("A tag can be queued again once its task has started", "[executionqueue]")
+{
+	CExecutionQueue queue;
+	std::vector<int> executionOrder;
+
+	queue.enqueue([&queue, &executionOrder]
+	{
+		executionOrder.push_back(1);
+		queue.enqueue([&executionOrder] { executionOrder.push_back(3); }, 7);
+	}, 7);
+	queue.enqueue([&executionOrder] { executionOrder.push_back(2); });
+
+	queue.exec();
+	REQUIRE(executionOrder == std::vector<int>{ 1, 2 });
+	queue.exec();
+	REQUIRE(executionOrder == std::vector<int>{ 1, 2, 3 });
+}
+
+TEST_CASE("Clearing the execution queue drops its tasks and their tags", "[executionqueue]")
+{
+	CExecutionQueue queue;
+	std::vector<int> executionOrder;
+
+	queue.enqueue([&executionOrder] { executionOrder.push_back(1); }, 7);
+	queue.enqueue([&executionOrder] { executionOrder.push_back(2); });
+	queue.clear();
+	queue.exec();
+	REQUIRE(executionOrder.empty());
+
+	queue.enqueue([&executionOrder] { executionOrder.push_back(3); });
+	queue.enqueue([&executionOrder] { executionOrder.push_back(4); }, 7);
+	queue.exec();
+	REQUIRE(executionOrder == std::vector<int>{ 3, 4 });
+}
+
+TEST_CASE("Execution queue keeps the order through random replacements and executions", "[executionqueue]")
+{
+	constexpr int untagged = -1;
+	constexpr int tagCount = 300; // Enough for the queue to grow to several storage blocks
+
+	CExecutionQueue queue;
+	std::vector<int> executionOrder;
+	std::vector<std::pair<int /* tag */, int /* id */>> expectedQueue;
+	std::vector<int> expectedOrder;
+	std::mt19937 random{ 42 };
+
+	for (int id = 0; id < 20000; ++id)
+	{
+		const int tag = random() % 4 == 0 ? untagged : static_cast<int>(random() % tagCount);
+		queue.enqueue([&executionOrder, id] { executionOrder.push_back(id); }, tag);
+
+		if (tag != untagged)
+			std::erase_if(expectedQueue, [tag](const auto& task) { return task.first == tag; });
+		expectedQueue.emplace_back(tag, id);
+
+		if (random() % 3 == 0)
+		{
+			queue.exec(CExecutionQueue::execFirst);
+			expectedOrder.push_back(expectedQueue.front().second);
+			expectedQueue.erase(expectedQueue.begin());
+		}
+	}
+
+	queue.exec();
+	for (const auto& task : expectedQueue)
+		expectedOrder.push_back(task.second);
+
+	REQUIRE(executionOrder == expectedOrder);
 }

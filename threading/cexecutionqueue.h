@@ -2,17 +2,18 @@
 
 #include "assert/advanced_assert.h"
 #include "compiler/compiler_warnings_control.h"
+#include "container/chunked_deque.hpp"
 
 DISABLE_COMPILER_WARNINGS
 #include "3rdparty/function2/function2.hpp"
 RESTORE_COMPILER_WARNINGS
 
-#include <algorithm>
 #include <cstddef>
-#include <deque>
 #include <exception>
+#include <iterator>
 #include <mutex>
 #include <string>
+#include <unordered_map>
 #include <utility>
 
 // A thread-safe class for delayed code execution, useful for cross-thread execution / communication
@@ -44,14 +45,27 @@ public:
 		std::lock_guard<std::mutex> locker(_queueMutex);
 	}
 
+	// Replaces the queued task with the same tag, if any; the new task goes to the back.
+	// Every tag ever used takes up memory until clear(), so that enqueuing it again allocates nothing: use a limited set of tags.
 	inline void enqueue(Task code, int tag = untagged)
 	{
 		std::lock_guard<std::mutex> locker(_queueMutex);
-		const auto existingTask = tag == untagged ? _queue.end() : std::find_if(_queue.begin(), _queue.end(), [tag](const QueuedTask& task){return task.tag == tag;});
-		if (existingTask != _queue.end())
-			_queue.erase(existingTask);
+		if (tag == untagged)
+		{
+			_queue.emplace_back(QueuedTask{ tag, std::move(code) });
+			return;
+		}
+
+		auto& queuedTask = _taggedTasks.try_emplace(tag, _queue.end()).first->second;
+		if (queuedTask != _queue.end())
+		{
+			// Before the push: when the replaced task is the last one, the new task then reuses its slot
+			_queue.erase(queuedTask);
+			queuedTask = _queue.end(); // The push can throw
+		}
 
 		_queue.emplace_back(QueuedTask{ tag, std::move(code) });
+		queuedTask = std::prev(_queue.end());
 	}
 
 	// Call only after preventing new producers, otherwise what's left in the queue afterwards is arbitrary.
@@ -59,6 +73,7 @@ public:
 	{
 		std::lock_guard<std::mutex> locker(_queueMutex);
 		_queue.clear();
+		_taggedTasks.clear();
 	}
 
 	// Newly added work cannot extend an execAll() drain beyond the number of tasks pending at entry.
@@ -102,12 +117,16 @@ private:
 		{
 			task = std::move(_queue.front());
 			_queue.pop_front();
+			if (task.tag != untagged)
+				_taggedTasks.find(task.tag)->second = _queue.end();
+
 			return true;
 		}
 
 		return false;
 	}
 
-	std::deque<QueuedTask> _queue;
-	std::mutex              _queueMutex;
+	chunked_deque<QueuedTask> _queue;
+	std::unordered_map<int /* tag */, chunked_deque<QueuedTask>::iterator> _taggedTasks; // end() for a tag with no task in _queue
+	std::mutex _queueMutex;
 };
