@@ -186,6 +186,7 @@ void CThreadPool::retire(uint64_t tag)
 
 	State& state = *_state;
 	TaskTagState* tagState;
+	size_t outstandingTaskCount;
 	{
 		std::lock_guard lock(state.tagStateMutex);
 		const auto it = state.tagStates.find(tag);
@@ -195,13 +196,19 @@ void CThreadPool::retire(uint64_t tag)
 		tagState = &it->second;
 		assert_debug_only(!tagState->retired);
 		tagState->retired = true;
+		outstandingTaskCount = tagState->outstandingTaskCount; // Can only go down from here: enqueue() refuses a retired tag
 	}
 
 	// Each queue lock decides whether a task is removed here or has already been popped by a worker. Popped tasks
 	// remain in outstandingTaskCount and either finish normally or observe retired and are skipped before execution.
 	size_t removedCount = 0;
 	for (auto& q : state.queues)
+	{
+		if (removedCount == outstandingTaskCount)
+			break; // The remaining lanes hold only other owners' tasks
+
 		removedCount += q.remove_if([tagState](const TaggedTask& item) noexcept { return item.tagState == tagState; });
+	}
 	state.queuedCount.value -= removedCount;
 
 	std::unique_lock lock(state.tagStateMutex);

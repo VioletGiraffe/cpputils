@@ -674,6 +674,51 @@ TEST_CASE("retire() on a busy multi-thread pool", "[threadpool]")
 	REQUIRE(taggedRunAfterRetire == 0);
 }
 
+TEST_CASE("retire() removes queued tasks from every lane without waiting for busy workers", "[threadpool]")
+{
+	static constexpr int laneCount = 4;
+	static constexpr uint64_t finishedTag = 31;
+	static constexpr uint64_t queuedTag = 32;
+	std::promise<void> releaseBlockers;
+	const auto blockersRelease = releaseBlockers.get_future().share();
+	std::atomic_int blockersStarted{ 0 }, taggedRun{ 0 }, untaggedRun{ 0 };
+	CThreadPool pool(laneCount, "Test thread pool " STRINGIFY_ARGUMENT(__LINE__));
+
+	pool.enqueueWithFuture([] {}, finishedTag).get();
+	for (int i = 0; i < laneCount; ++i)
+	{
+		pool.enqueue([&blockersStarted, blockersRelease] {
+			++blockersStarted;
+			blockersRelease.wait();
+		});
+	}
+	while (blockersStarted < laneCount)
+		std::this_thread::yield();
+
+	// The lanes are filled in turn, so each gets two tasks of both kinds
+	for (int i = 0; i < 2 * laneCount; ++i)
+		pool.enqueue([&taggedRun] { ++taggedRun; }, queuedTag);
+	for (int i = 0; i < 2 * laneCount; ++i)
+		pool.enqueue([&untaggedRun] { ++untaggedRun; });
+
+	auto retirement = std::async(std::launch::async, [&pool] {
+		pool.retire(finishedTag);
+		pool.retire(queuedTag);
+	});
+	const bool retiredWhileWorkersWereBusy = retirement.wait_for(std::chrono::seconds(2)) == std::future_status::ready;
+	const size_t queueLengthAfterRetirement = pool.queueLength();
+
+	// Always release the workers before asserting, so a failing implementation can still tear down cleanly.
+	releaseBlockers.set_value();
+	retirement.get();
+	pool.finishAllThreads(true);
+
+	REQUIRE(retiredWhileWorkersWereBusy);
+	REQUIRE(queueLengthAfterRetirement == 2 * laneCount);
+	REQUIRE(taggedRun == 0);
+	REQUIRE(untaggedRun == 2 * laneCount);
+}
+
 TEST_CASE("retire() waits only for the matching tag", "[threadpool]")
 {
 	CThreadPool pool(2, "Test thread pool " STRINGIFY_ARGUMENT(__LINE__));
