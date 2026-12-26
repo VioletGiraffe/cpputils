@@ -46,7 +46,7 @@ void CThreadPool::State::runWorker(const size_t ownQueueIndex, const std::string
 					log_unconditional_r("Unknown exception in a worker task");
 				}
 			}
-			completeTaggedTask(item.tagState);
+			completeTaggedTask(item);
 			ran = true;
 		}
 
@@ -171,7 +171,7 @@ void CThreadPool::abandonAllThreads()
 		while (q.try_pop(item))
 		{
 			--_state->queuedCount.value;
-			_state->completeTaggedTask(item.tagState);
+			_state->completeTaggedTask(item);
 		}
 	}
 
@@ -230,14 +230,16 @@ bool CThreadPool::State::taggedTaskCanRun(const TaskTagState* tagState)
 	return !tagState->retired;
 }
 
-void CThreadPool::State::completeTaggedTask(TaskTagState* tagState)
+void CThreadPool::State::completeTaggedTask(TaggedTask& item)
 {
-	if (!tagState)
+	if (!item.tagState)
 		return;
 
+	item.task = {}; // Outside the lock: a capture's destructor can call back into the pool
+
 	std::lock_guard lock(tagStateMutex);
-	assert_debug_only(tagState->outstandingTaskCount > 0);
-	if (--tagState->outstandingTaskCount == 0)
+	assert_debug_only(item.tagState->outstandingTaskCount > 0);
+	if (--item.tagState->outstandingTaskCount == 0)
 		tagStateChanged.notify_all();
 }
 
@@ -260,7 +262,7 @@ void CThreadPool::State::executeContainedTask(TaggedTask& item)
 			log_unconditional_r("Unknown exception in a worker task");
 		}
 	}
-	completeTaggedTask(item.tagState);
+	completeTaggedTask(item);
 }
 
 void CThreadPool::waitUntilStarted() noexcept

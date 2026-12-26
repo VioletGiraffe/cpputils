@@ -75,7 +75,10 @@ public:
 	void abandonAllThreads();
 
 	// Removes this tag's queued tasks and waits out any popped/running task, so that once it returns no task with this tag
-	// is running or queued. The owner must stop submitting before calling this from its destructor.
+	// is running or queued, and the captures of all of them are destroyed.
+	// The owner must stop submitting before calling this from its destructor.
+	// Deadlocks when called by a task with this tag or by the destructor of its capture: if the owner's destructor calls this,
+	// the task must not share ownership of the owner, because its reference can become the last one.
 	// Tag must be non-zero.
 	void retire(uint64_t tag);
 
@@ -86,11 +89,10 @@ public:
 		State& state = *_state;
 		const uint32_t index = state.laneSelectorMod.mod(state.laneSelector.value.fetch_add(1, std::memory_order_relaxed));
 		TaggedTask taggedTask{ nullptr, std::forward<F>(task) };
-		TaskTagState* tagState = nullptr;
 		if (tag != 0)
 		{
 			std::lock_guard lock(state.tagStateMutex);
-			tagState = &state.tagStates.try_emplace(tag).first->second;
+			TaskTagState* const tagState = &state.tagStates.try_emplace(tag).first->second;
 
 			assert_debug_only(!tagState->retired); // Enqueuing after the owner has begun retiring is a lifetime bug
 			if (tagState->retired)
@@ -110,7 +112,7 @@ public:
 		catch (...)
 		{
 			--state.queuedCount.value;
-			state.completeTaggedTask(tagState);
+			state.completeTaggedTask(taggedTask);
 			throw;
 		}
 		// Wake one idle worker, if any: an idle worker can take ANY task (own lane or stolen), so a single
@@ -126,7 +128,8 @@ public:
 		return true;
 	}
 
-	// A throwing task leaves the future with std::future_error (broken_promise), not the task's exception
+	// A throwing task leaves the future with std::future_error (broken_promise), not the task's exception.
+	// The future can become ready before the task's captures are destroyed.
 	template <typename F>
 	[[nodiscard]] std::future<void> enqueueWithFuture(F&& task, uint64_t tag = 0)
 	{
@@ -173,7 +176,8 @@ private:
 		// Pops a task: own queue first, then steals from the others.
 		[[nodiscard]] bool tryGetTask(size_t ownQueueIndex, TaggedTask& task);
 		[[nodiscard]] bool taggedTaskCanRun(const TaskTagState* tagState);
-		void completeTaggedTask(TaskTagState* tagState);
+		// Destroys the task, then counts it as done. Does nothing for an untagged task.
+		void completeTaggedTask(TaggedTask& item);
 		// Executes one popped task with exception containment (a throw must not escape and unwind the caller), then
 		// accounts it. Used by the shutdown drain; the hot worker loop inlines its own copy (see runWorker).
 		void executeContainedTask(TaggedTask& item);

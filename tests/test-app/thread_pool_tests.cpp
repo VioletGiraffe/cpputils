@@ -19,6 +19,7 @@ RESTORE_COMPILER_WARNINGS
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #ifdef _WIN32
@@ -642,6 +643,26 @@ TEST_CASE("retire()", "[threadpool]")
 
 		pool.retire(tag);
 		REQUIRE(taskFinished == true);
+	}
+
+	SECTION("Waits for the captures of an in-flight task to be destroyed")
+	{
+		std::atomic_bool taskStarted{ false }, captureDestroyed{ false };
+		CThreadPool pool(1, "Test thread pool " STRINGIFY_ARGUMENT(__LINE__));
+
+		std::shared_ptr<int> slowToDestroy{ new int{ 0 }, [&captureDestroyed](const int* value) {
+			std::this_thread::sleep_for(std::chrono::milliseconds(300));
+			delete value;
+			captureDestroyed = true;
+		} };
+
+		static constexpr uint64_t tag = 43;
+		pool.enqueue([&taskStarted, slowToDestroy = std::move(slowToDestroy)] { taskStarted = true; }, tag);
+		while (!taskStarted)
+			std::this_thread::yield();
+
+		pool.retire(tag);
+		REQUIRE(captureDestroyed == true);
 	}
 }
 
