@@ -55,7 +55,7 @@ class CThreadPool
 {
 public:
 	enum class ShutdownPolicy {
-		WaitForRunningTasks, // The destructor calls finishAllThreads(false)
+		WaitForRunningTasks, // The destructor calls finishAllThreads(false), then destroys the queued tasks
 		AbandonRunningTasks  // The destructor calls abandonAllThreads()
 	};
 
@@ -82,7 +82,9 @@ public:
 	// Tag must be non-zero.
 	void retire(uint64_t tag);
 
-	// Returns false when the tag is retiring: the task is dropped unrun
+	// Returns false when the tag is retiring: the task is dropped unrun.
+	// The destructor of a capture can call back into the pool. Such a capture needs a move constructor that leaves the source's
+	// destructor nothing to do: tasks are moved under a lane's lock.
 	template <typename F>
 	bool enqueue(F&& task, uint64_t tag = 0)
 	{
@@ -223,6 +225,9 @@ private:
 
 	// Stops the workers and wakes the parked ones; the caller then joins or detaches them.
 	void requestWorkersStop();
+	// Pops the queued tasks of all lanes until none is left and passes each to processTask, then destroys it.
+	// executeContainedTask runs the tasks; completeTaggedTask only accounts for them.
+	void drainQueues(void (State::*processTask)(TaggedTask&));
 
 	const ShutdownPolicy _shutdownPolicy;
 	const std::shared_ptr<State> _state;

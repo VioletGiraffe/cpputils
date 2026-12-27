@@ -2,11 +2,13 @@
 
 #include "../lang/type_traits_fast.hpp"
 
+#include <algorithm>
 #include <condition_variable>
 #include <deque>
 #include <mutex>
 #include <thread>
 #include <utility>
+#include <vector>
 
 #include <stddef.h>
 
@@ -32,17 +34,17 @@ public:
 	template <typename U>
 	size_t push(U &&item);
 
-	// Non-blocking
+	// Non-blocking. Destroys the old value of item under the lock.
 	bool try_pop(T& item);
-	// Blocking
+	// Blocking. Destroys the old value of receiver under the lock.
 	bool pop(T& receiver, uint32_t timeout_ms = uint32_max);
 
 	// This method is needed for shutdown - to wake up all the threads that wait on this queue
 	void wakeAllThreads();
 
-	// Removes every queued item matching the predicate; returns how many were removed. Thread-safe.
+	// Removes every queued item matching the predicate and returns them in order: the caller destroys them outside the lock. Thread-safe.
 	template <typename Pred>
-	size_t remove_if(Pred pred);
+	[[nodiscard]] std::vector<T> extract_if(Pred pred);
 
 	// Blocks until the queue is non-empty or the timeout elapses, WITHOUT popping anything. Thread-safe.
 	void waitForItem(uint32_t timeout_ms = uint32_max);
@@ -75,10 +77,31 @@ void CConsumerBlockingQueue<T>::wakeAllThreads()
 
 template <typename T>
 template <typename Pred>
-size_t CConsumerBlockingQueue<T>::remove_if(Pred pred)
+std::vector<T> CConsumerBlockingQueue<T>::extract_if(Pred pred)
 {
+	std::vector<T> extracted;
 	std::lock_guard<std::mutex> locker(_mutex);
-	return std::erase_if(_queue, pred);
+	const auto count = std::count_if(_queue.cbegin(), _queue.cend(), pred);
+	if (count == 0)
+		return extracted;
+
+	extracted.reserve(static_cast<size_t>(count)); // The only allocation, before anything moves: a throw leaves the queue unchanged
+	auto keptEnd = _queue.begin();
+	for (T& item : _queue)
+	{
+		if (pred(std::as_const(item)))
+		{
+			extracted.push_back(std::move(item));
+			continue;
+		}
+
+		if (&*keptEnd != &item)
+			*keptEnd = std::move(item);
+		++keptEnd;
+	}
+
+	_queue.erase(keptEnd, _queue.end());
+	return extracted;
 }
 
 template <typename T>

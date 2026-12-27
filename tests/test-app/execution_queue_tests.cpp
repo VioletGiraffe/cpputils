@@ -263,3 +263,58 @@ TEST_CASE("Execution queue keeps the order through random replacements and execu
 
 	REQUIRE(executionOrder == expectedOrder);
 }
+
+TEST_CASE("Destroying a task's captures can enqueue into the same queue", "[executionqueue]")
+{
+	std::vector<int> executionOrder;
+	auto queue = std::make_unique<CExecutionQueue>();
+	// Enqueues a task when the last reference to it is gone
+	std::shared_ptr<void> enqueuesWhenDestroyed{ nullptr, [&executionOrder, queue = queue.get()](void*) {
+		queue->enqueue([&executionOrder] { executionOrder.push_back(100); });
+	} };
+
+	SECTION("after the task was executed, with another one behind it")
+	{
+		queue->enqueue([&executionOrder, capture = std::move(enqueuesWhenDestroyed)] { executionOrder.push_back(1); });
+		queue->enqueue([&executionOrder] { executionOrder.push_back(2); });
+		queue->exec();
+		CHECK(executionOrder == std::vector<int>{ 1, 2 });
+		queue->exec();
+		REQUIRE(executionOrder == std::vector<int>{ 1, 2, 100 });
+	}
+
+	SECTION("when the task is replaced")
+	{
+		queue->enqueue([&executionOrder, capture = std::move(enqueuesWhenDestroyed)] { executionOrder.push_back(1); }, 7);
+		queue->enqueue([&executionOrder] { executionOrder.push_back(2); }, 7);
+		queue->exec();
+		REQUIRE(executionOrder == std::vector<int>{ 2, 100 });
+	}
+
+	SECTION("when the queue is cleared")
+	{
+		queue->enqueue([&executionOrder, capture = std::move(enqueuesWhenDestroyed)] { executionOrder.push_back(1); });
+		queue->clear();
+		queue->exec();
+		REQUIRE(executionOrder == std::vector<int>{ 100 });
+	}
+}
+
+TEST_CASE("Tasks enqueued while the execution queue is being destroyed are destroyed too", "[executionqueue]")
+{
+	auto queue = std::make_unique<CExecutionQueue>();
+	auto token = std::make_shared<int>(0);
+	const std::weak_ptr<int> lastTaskToken = token;
+
+	// Destroying the first task enqueues the second, and destroying that one enqueues the last
+	std::shared_ptr<void> enqueuesLast{ nullptr, [queue = queue.get(), token = std::move(token)](void*) mutable {
+		queue->enqueue([token = std::move(token)] {});
+	} };
+	std::shared_ptr<void> enqueuesSecond{ nullptr, [queue = queue.get(), capture = std::move(enqueuesLast)](void*) mutable {
+		queue->enqueue([capture = std::move(capture)] {});
+	} };
+	queue->enqueue([capture = std::move(enqueuesSecond)] {});
+
+	queue.reset();
+	REQUIRE(lastTaskToken.expired());
+}

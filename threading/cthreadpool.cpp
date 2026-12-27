@@ -110,7 +110,10 @@ CThreadPool::~CThreadPool() noexcept
 	if (_shutdownPolicy == ShutdownPolicy::AbandonRunningTasks)
 		abandonAllThreads();
 	else
+	{
 		finishAllThreads(false);
+		drainQueues(&State::completeTaggedTask); // Not left to the members' destruction: a capture's destructor can enqueue, which needs the pool intact
+	}
 }
 
 void CThreadPool::requestWorkersStop()
@@ -140,22 +143,8 @@ void CThreadPool::finishAllThreads(bool completePendingTasks)
 		return;
 
 	// With every worker gone this is the only moment nothing is running, so a task that enqueues more work - onto
-	// ANY lane - cannot outrun the drain the way a per-lane worker drain could. Sweep all lanes repeatedly until a
-	// full pass comes up empty: tasks spawned mid-drain land in some lane and a subsequent pass collects them.
-	TaggedTask item;
-	for (bool drainedAny = true; drainedAny; )
-	{
-		drainedAny = false;
-		for (auto& q : _state->queues)
-		{
-			while (q.try_pop(item))
-			{
-				--_state->queuedCount.value;
-				drainedAny = true;
-				_state->executeContainedTask(item);
-			}
-		}
-	}
+	// ANY lane - cannot outrun the drain the way a per-lane worker drain could.
+	drainQueues(&State::executeContainedTask);
 
 	assert_r(_state->queuedCount.value == 0); // Everything drained, so any nonzero count means a pop/removal path missed its decrement
 }
@@ -165,19 +154,29 @@ void CThreadPool::abandonAllThreads()
 	requestWorkersStop();
 
 	// Queued tasks are destroyed here, not with the state: a detached worker may release the state long after the captures' owners are gone.
-	for (auto& q : _state->queues)
-	{
-		TaggedTask item;
-		while (q.try_pop(item))
-		{
-			--_state->queuedCount.value;
-			_state->completeTaggedTask(item);
-		}
-	}
+	drainQueues(&State::completeTaggedTask);
 
 	for (auto& th : _workerThreads)
 		th.detach();
 	_workerThreads.clear();
+}
+
+void CThreadPool::drainQueues(void (State::*processTask)(TaggedTask&))
+{
+	// Sweeps all lanes until a full pass comes up empty: a task or its capture's destructor can enqueue into a lane that was already emptied
+	for (bool drainedAny = true; drainedAny; )
+	{
+		drainedAny = false;
+		for (auto& q : _state->queues)
+		{
+			for (TaggedTask item; q.try_pop(item); item = {}) // Cleared outside the lane's lock: a capture's destructor can enqueue
+			{
+				--_state->queuedCount.value;
+				drainedAny = true;
+				(*_state.*processTask)(item);
+			}
+		}
+	}
 }
 
 void CThreadPool::retire(uint64_t tag)
@@ -207,9 +206,11 @@ void CThreadPool::retire(uint64_t tag)
 		if (removedCount == outstandingTaskCount)
 			break; // The remaining lanes hold only other owners' tasks
 
-		removedCount += q.remove_if([tagState](const TaggedTask& item) noexcept { return item.tagState == tagState; });
+		// Destroyed at the end of the pass, outside the lane's lock: a capture's destructor can enqueue
+		const auto removedTasks = q.extract_if([tagState](const TaggedTask& item) noexcept { return item.tagState == tagState; });
+		state.queuedCount.value -= removedTasks.size(); // Before the destruction: idle workers spin while queuedCount includes tasks that are in no lane
+		removedCount += removedTasks.size();
 	}
-	state.queuedCount.value -= removedCount;
 
 	std::unique_lock lock(state.tagStateMutex);
 	assert_debug_only(tagState->outstandingTaskCount >= removedCount);

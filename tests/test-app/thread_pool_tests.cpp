@@ -740,6 +740,133 @@ TEST_CASE("retire() removes queued tasks from every lane without waiting for bus
 	REQUIRE(untaggedRun == 2 * laneCount);
 }
 
+TEST_CASE("Destroying a queued task's captures can enqueue into the same lane", "[threadpool]")
+{
+	// Co-owned by the blocker, which can outlive the pool in the abandoning section
+	const auto blockerStarted = std::make_shared<std::atomic_bool>(false);
+	std::promise<void> releaseBlocker;
+	std::atomic_int taskRun{ 0 }, enqueuedByCaptureRun{ 0 };
+	CThreadPool pool(1, "Test thread pool " STRINGIFY_ARGUMENT(__LINE__));
+
+	pool.enqueue([blockerStarted, release = releaseBlocker.get_future().share()] {
+		*blockerStarted = true;
+		release.wait();
+	});
+	while (!*blockerStarted)
+		std::this_thread::yield();
+
+	const auto enqueueTasks = [&](uint64_t tag) {
+		for (int i = 0; i < 2; ++i)
+		{
+			std::shared_ptr<void> enqueuesWhenDestroyed{ nullptr, [&pool, &enqueuedByCaptureRun](void*) {
+				pool.enqueue([&enqueuedByCaptureRun] { ++enqueuedByCaptureRun; });
+			} };
+			pool.enqueue([&taskRun, capture = std::move(enqueuesWhenDestroyed)] { ++taskRun; }, tag);
+		}
+	};
+
+	SECTION("retire()")
+	{
+		static constexpr uint64_t tag = 51;
+		enqueueTasks(tag);
+		pool.retire(tag);
+		CHECK(pool.queueLength() == 2);
+
+		releaseBlocker.set_value();
+		pool.finishAllThreads(true);
+		CHECK(taskRun == 0);
+		REQUIRE(enqueuedByCaptureRun == 2);
+	}
+
+	SECTION("retire() has already reduced the queue length then")
+	{
+		static constexpr uint64_t tag = 52;
+		size_t queueLengthDuringDestruction = 1000;
+		std::shared_ptr<void> recordsQueueLength{ nullptr, [&pool, &queueLengthDuringDestruction](void*) {
+			queueLengthDuringDestruction = pool.queueLength();
+		} };
+		pool.enqueue([capture = std::move(recordsQueueLength)] {}, tag);
+		pool.retire(tag);
+		releaseBlocker.set_value();
+		REQUIRE(queueLengthDuringDestruction == 0);
+	}
+
+	SECTION("finishAllThreads(true)")
+	{
+		releaseBlocker.set_value();
+		pool.finishAllThreads(false);
+		enqueueTasks(0); // With no worker left, only the drain below can run them
+		pool.finishAllThreads(true);
+		CHECK(taskRun == 2);
+		REQUIRE(enqueuedByCaptureRun == 2);
+	}
+
+	SECTION("abandonAllThreads()")
+	{
+		enqueueTasks(0);
+		pool.abandonAllThreads();
+		releaseBlocker.set_value();
+		CHECK(pool.queueLength() == 0);
+		CHECK(taskRun == 0);
+		REQUIRE(enqueuedByCaptureRun == 0);
+	}
+}
+
+TEST_CASE("abandonAllThreads() destroys a task enqueued into a lane that it already emptied", "[threadpool]")
+{
+	// Co-owned by the blockers, which can outlive the pool
+	const auto blockersStarted = std::make_shared<std::atomic_int>(0);
+	std::promise<void> releaseBlockers;
+	const auto blockersRelease = releaseBlockers.get_future().share();
+	auto token = std::make_shared<int>(0);
+	const std::weak_ptr<int> lastTaskToken = token;
+	CThreadPool pool(2, "Test thread pool " STRINGIFY_ARGUMENT(__LINE__));
+
+	for (int i = 0; i < 2; ++i)
+	{
+		pool.enqueue([blockersStarted, blockersRelease] {
+			++*blockersStarted;
+			blockersRelease.wait();
+		});
+	}
+	while (*blockersStarted < 2)
+		std::this_thread::yield();
+
+	// The lanes are filled in turn: destroying the task in the second lane enqueues the last one into the first lane
+	std::shared_ptr<void> enqueuesLast{ nullptr, [&pool, token = std::move(token)](void*) mutable {
+		pool.enqueue([token = std::move(token)] {});
+	} };
+	pool.enqueue([] {});
+	pool.enqueue([capture = std::move(enqueuesLast)] {});
+
+	pool.abandonAllThreads();
+	const bool lastTaskDestroyed = lastTaskToken.expired();
+	const size_t queueLengthAfterAbandoning = pool.queueLength();
+	releaseBlockers.set_value();
+	CHECK(queueLengthAfterAbandoning == 0);
+	REQUIRE(lastTaskDestroyed);
+}
+
+TEST_CASE("Tasks enqueued while the pool is being destroyed are destroyed too", "[threadpool]")
+{
+	auto pool = std::make_unique<CThreadPool>(2, "Test thread pool " STRINGIFY_ARGUMENT(__LINE__));
+	pool->finishAllThreads(false); // No worker is left to run the tasks
+
+	auto token = std::make_shared<int>(0);
+	const std::weak_ptr<int> lastTaskToken = token;
+	// Destroying the first task enqueues the second into the other lane, and destroying that one enqueues the last into the first lane
+	std::shared_ptr<void> enqueuesLast{ nullptr, [pool = pool.get(), token = std::move(token)](void*) mutable {
+		pool->enqueue([token = std::move(token)] {});
+	} };
+	std::shared_ptr<void> enqueuesSecond{ nullptr, [pool = pool.get(), capture = std::move(enqueuesLast)](void*) mutable {
+		pool->enqueue([capture = std::move(capture)] {});
+	} };
+	pool->enqueue([capture = std::move(enqueuesSecond)] {});
+
+	pool.reset();
+	REQUIRE(lastTaskToken.expired());
+}
+
 TEST_CASE("retire() waits only for the matching tag", "[threadpool]")
 {
 	CThreadPool pool(2, "Test thread pool " STRINGIFY_ARGUMENT(__LINE__));
