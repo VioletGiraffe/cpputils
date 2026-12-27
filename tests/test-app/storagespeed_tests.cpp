@@ -28,8 +28,8 @@ RESTORE_COMPILER_WARNINGS
 #include <Windows.h>
 #include <cwctype>
 #elif defined __linux__
-#include <sys/stat.h>
-#include <sys/sysmacros.h>
+#include <fcntl.h>
+#include <unistd.h>
 #elif defined __APPLE__
 #include <sys/mount.h>
 #include <sys/param.h>
@@ -69,12 +69,12 @@ constexpr auto quickly = std::chrono::seconds(1);
 
 } // namespace
 
-TEST_CASE("parseMountInfo reads mount points / devices / file system types", "[storagespeed]")
+TEST_CASE("parseMountInfo reads mount points / devices / file system types / sources", "[storagespeed]")
 {
 	const std::vector<Mount> mounts = parseMountInfo(
 		"22 1 8:2 / / rw,relatime shared:1 - ext4 /dev/sda2 rw\n"
 		"40 22 8:17 / /mnt/my\\040photos\\011tab\\134back rw shared:20 master:3 - btrfs /dev/sdb1 rw\n"
-		"41 22 0:50 / /mnt/nas rw,relatime - cifs //server/share rw\n"
+		"41 22 0:50 / /mnt/nas rw,relatime - cifs //server/my\\040share rw\n"
 		"42 22 0:51 / /net rw - autofs auto.net rw\n"
 		"43 22 0:52 / /run/user/1000/gvfs rw - fuse.gvfsd-fuse gvfsd-fuse rw\n"
 		"44 22 8:33 / /media/usb rw - fuseblk /dev/sdc1 rw\n"
@@ -84,11 +84,14 @@ TEST_CASE("parseMountInfo reads mount points / devices / file system types", "[s
 	CHECK(mounts[0].mountPoint == "/");
 	CHECK(mounts[0].device == "8:2");
 	CHECK(mounts[0].local);
+	CHECK(mounts[0].source == "/dev/sda2");
 	// Escapes decoded; several optional fields skipped
 	CHECK(mounts[1].mountPoint == "/mnt/my photos\ttab\\back");
 	CHECK(mounts[1].device == "8:17");
 	CHECK(mounts[1].local);
+	CHECK(mounts[1].source == "/dev/sdb1");
 	CHECK_FALSE(mounts[2].local); // network
+	CHECK(mounts[2].source == "//server/my share");
 	CHECK_FALSE(mounts[3].local); // autofs
 	CHECK_FALSE(mounts[4].local); // FUSE, which can be remote
 	CHECK(mounts[5].local);       // fuseblk is backed by a block device
@@ -329,10 +332,28 @@ namespace {
 [[nodiscard]] std::string kernelDevice(const std::filesystem::path& path)
 {
 #ifdef __linux__
-	struct stat st;
-	if (::stat(path.c_str(), &st) != 0)
+	// Not st_dev: each Btrfs subvolume has its own, which is not in the mount table
+	const int file = ::open(path.c_str(), O_PATH | O_CLOEXEC);
+	if (file < 0)
 		return {};
-	return std::to_string(major(st.st_dev)) + ':' + std::to_string(minor(st.st_dev));
+	std::istringstream fileInfo{ readWholeFile("/proc/self/fdinfo/" + std::to_string(file)) };
+	::close(file);
+	std::string mountId;
+	for (std::string field; mountId.empty() && fileInfo >> field;)
+	{
+		if (field == "mnt_id:")
+			fileInfo >> mountId;
+	}
+
+	std::istringstream mountInfo{ readWholeFile("/proc/self/mountinfo") };
+	for (std::string line; std::getline(mountInfo, line);)
+	{
+		std::istringstream fields{ line };
+		std::string id, parentId, device;
+		if (fields >> id >> parentId >> device && id == mountId)
+			return device;
+	}
+	return "mount " + mountId + " is not in the mount table";
 #else
 	struct statfs fs;
 	return ::statfs(path.c_str(), &fs) == 0 ? std::string{ fs.f_mntfromname } : std::string{};
@@ -490,6 +511,78 @@ TEST_CASE("volumeDeviceForPath accepts paths that are not plain absolute ones", 
 	CHECK(volumeDeviceForPath("/usr//bin") == volumeDeviceForPath("/usr/bin"));
 	CHECK(volumeDeviceForPath(".") == volumeDeviceForPath(std::filesystem::current_path()));
 	CHECK(volumeDeviceForPath("relative/photo.jpg") == volumeDeviceForPath(std::filesystem::current_path()));
+}
+
+TEST_CASE("btrfsDeviceFolders returns every device of the file system that has the given one", "[storagespeed]")
+{
+	// The layout of /sys/fs/btrfs, with one file system on two disks and one on a third
+	ScratchFolder scratch;
+	const std::filesystem::path root = std::filesystem::canonical(scratch.path());
+	const std::filesystem::path sda2 = root / "block/sda/sda2", sdb1 = root / "block/sdb/sdb1", sdc1 = root / "block/sdc/sdc1";
+	for (const std::filesystem::path& device : { sda2, sdb1, sdc1 })
+		std::filesystem::create_directories(device);
+	std::filesystem::create_directories(root / "btrfs/features"); // Not a file system
+	std::filesystem::create_directories(root / "btrfs/uuid-1/devices");
+	std::filesystem::create_directories(root / "btrfs/uuid-2/devices");
+	scratch.link("btrfs/uuid-1/devices/sda2", "../../../block/sda/sda2");
+	scratch.link("btrfs/uuid-1/devices/sdb1", "../../../block/sdb/sdb1");
+	scratch.link("btrfs/uuid-2/devices/sdc1", "../../../block/sdc/sdc1");
+
+	const auto deviceFolders = [&root](const std::string& deviceName) {
+		std::vector<std::filesystem::path> folders = btrfsDeviceFolders(root / "btrfs", deviceName);
+		std::sort(folders.begin(), folders.end());
+		return folders;
+	};
+	CHECK(deviceFolders("sda2") == std::vector{ sda2, sdb1 });
+	CHECK(deviceFolders("sdb1") == std::vector{ sda2, sdb1 });
+	CHECK(deviceFolders("sdc1") == std::vector{ sdc1 });
+	CHECK(deviceFolders("sda").empty());
+	CHECK(btrfsDeviceFolders(root / "no-such-folder", "sda2").empty());
+
+	// A device that can't be looked up can be a slow one
+	scratch.link("btrfs/uuid-2/devices/sdd1", "../../../block/sdd/sdd1");
+	CHECK(deviceFolders("sdc1").empty());
+}
+
+TEST_CASE("blockDeviceSpeed looks at the disks that a virtual device is made of", "[storagespeed]")
+{
+	// The layout of /sys/devices: a disk's folder holds its partitions' folders
+	ScratchFolder scratch;
+	const std::filesystem::path root = scratch.path();
+	const auto addDisk = [&root](const std::string& folder, const char rotational) {
+		std::filesystem::create_directories(root / folder / "queue");
+		std::ofstream{ root / folder / "queue/rotational" } << rotational << '\n';
+		std::filesystem::create_directories(root / folder / "slaves"); // Empty for a real disk
+		std::filesystem::create_directories(root / folder / "part1");
+	};
+	addDisk("pci/ssd", '0');
+	addDisk("pci/hdd", '1');
+	addDisk("pci/usb1/ssd", '0');
+	const auto addVirtualDevice = [&](const std::string& name, const std::vector<std::string>& underlyingDevices) {
+		addDisk("virtual/" + name, '0');
+		for (size_t i = 0; i < underlyingDevices.size(); ++i)
+			scratch.link("virtual/" + name + "/slaves/" + std::to_string(i), root / underlyingDevices[i]);
+	};
+	const auto isFast = [&root](const std::string& folder) { return blockDeviceSpeed(root / folder) == StorageSpeed::FastRandomAccess; };
+
+	CHECK(isFast("pci/ssd"));
+	CHECK(isFast("pci/ssd/part1"));
+	CHECK_FALSE(isFast("pci/hdd/part1"));
+	CHECK_FALSE(isFast("pci/usb1/ssd/part1"));
+	CHECK_FALSE(isFast("no-such-device"));
+
+	addVirtualDevice("encrypted-ssd", { "pci/ssd/part1" });
+	addVirtualDevice("encrypted-usb-ssd", { "pci/usb1/ssd/part1" });
+	addVirtualDevice("ssd-and-hdd", { "pci/ssd/part1", "pci/hdd/part1" });
+	addVirtualDevice("lvm-on-encrypted-ssd", { "virtual/encrypted-ssd" });
+	addVirtualDevice("lvm-on-encrypted-usb-ssd", { "virtual/encrypted-usb-ssd" });
+	CHECK(isFast("virtual/encrypted-ssd"));
+	CHECK(isFast("virtual/encrypted-ssd/part1"));
+	CHECK_FALSE(isFast("virtual/encrypted-usb-ssd"));
+	CHECK_FALSE(isFast("virtual/encrypted-usb-ssd/part1"));
+	CHECK_FALSE(isFast("virtual/ssd-and-hdd"));
+	CHECK(isFast("virtual/lvm-on-encrypted-ssd"));
+	CHECK_FALSE(isFast("virtual/lvm-on-encrypted-usb-ssd"));
 }
 
 #ifdef __APPLE__

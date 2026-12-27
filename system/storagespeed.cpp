@@ -1,8 +1,10 @@
 #include "storagespeed.hpp"
 
 #include <algorithm>
+#include <fstream>
 #include <iterator>
 #include <mutex>
+#include <optional>
 #include <sstream>
 #include <utility>
 #include <vector>
@@ -12,8 +14,8 @@ static bool isWithinFolder(const std::string_view path, const std::string_view f
 	return path.starts_with(folder) && (path.size() == folder.size() || folder.ends_with('/') || path[folder.size()] == '/');
 }
 
-// mountinfo writes a space, tab, newline or backslash in a mount point as an octal escape: \040, \011, \012, \134
-static std::string unescapedMountPoint(const std::string_view escaped)
+// mountinfo writes white space, a backslash and some other characters in a mount point or source as octal escapes, such as \040
+static std::string unescapedMountInfoField(const std::string_view escaped)
 {
 	const auto isOctalDigit = [](const char c) { return c >= '0' && c <= '7'; };
 	std::string result;
@@ -58,14 +60,14 @@ std::vector<Mount> parseMountInfo(const std::string_view mountInfo)
 	{
 		// Mount ID, parent ID, major:minor, root, mount point, options, optional fields, "-", type, source, super options
 		std::istringstream fields{ line };
-		std::string mountId, parentId, device, root, mountPoint, field, type;
+		std::string mountId, parentId, device, root, mountPoint, field, type, source;
 		if (!(fields >> mountId >> parentId >> device >> root >> mountPoint))
 			continue;
 		while (fields >> field && field != "-") {}
-		if (field != "-" || !(fields >> type))
+		if (field != "-" || !(fields >> type >> source))
 			continue;
 
-		mounts.push_back({ unescapedMountPoint(mountPoint), device, isLocalFileSystemType(type) });
+		mounts.push_back({ unescapedMountInfoField(mountPoint), device, isLocalFileSystemType(type), unescapedMountInfoField(source) });
 	}
 	return mounts;
 }
@@ -136,6 +138,63 @@ std::string resolveLocalSymlinks(std::string path, const std::vector<Mount>& mou
 		componentStart = 1; // The target can hold links of its own
 	}
 	return path;
+}
+
+// Where the links in the folder lead; empty when one of them can't be resolved
+static std::vector<std::filesystem::path> linkTargets(const std::filesystem::path& folder)
+{
+	std::vector<std::filesystem::path> targets;
+	std::error_code error;
+	const std::filesystem::directory_iterator end;
+	for (std::filesystem::directory_iterator link{ folder, error }; !error && link != end; link.increment(error))
+	{
+		targets.push_back(std::filesystem::canonical(link->path(), error));
+		if (error)
+			return {};
+	}
+	return error ? std::vector<std::filesystem::path>{} : targets;
+}
+
+std::vector<std::filesystem::path> btrfsDeviceFolders(const std::filesystem::path& btrfsFolder, const std::string& deviceName)
+{
+	// <btrfsFolder>/<file system UUID>/devices/<device name> is a link to the device's folder
+	std::error_code error;
+	const std::filesystem::directory_iterator end;
+	for (std::filesystem::directory_iterator fileSystem{ btrfsFolder, error }; !error && fileSystem != end; fileSystem.increment(error))
+	{
+		const std::filesystem::path deviceLinks = fileSystem->path() / "devices";
+		std::error_code existsError;
+		if (std::filesystem::exists(deviceLinks / deviceName, existsError))
+			return linkTargets(deviceLinks);
+	}
+	return {};
+}
+
+static bool allDevicesAreFast(const std::vector<std::filesystem::path>& deviceFolders)
+{
+	return !deviceFolders.empty() && std::all_of(deviceFolders.begin(), deviceFolders.end(), [](const std::filesystem::path& deviceFolder) {
+		return blockDeviceSpeed(deviceFolder) == StorageSpeed::FastRandomAccess;
+	});
+}
+
+StorageSpeed blockDeviceSpeed(const std::filesystem::path& deviceFolder)
+{
+	// A partition's folder is inside its disk's, and only the disk's has 'queue' and 'slaves'
+	std::error_code error;
+	const std::filesystem::path diskFolder = std::filesystem::exists(deviceFolder / "queue", error) ? deviceFolder : deviceFolder.parent_path();
+
+	// An encrypted, LVM or RAID volume is a virtual disk. Its folder does not show whether it is on external disks: the folders of those disks do.
+	const std::filesystem::path underlyingDevices = diskFolder / "slaves";
+	if (std::filesystem::exists(underlyingDevices, error) && !std::filesystem::is_empty(underlyingDevices, error))
+		return allDevicesAreFast(linkTargets(underlyingDevices)) ? StorageSpeed::FastRandomAccess : StorageSpeed::SlowOrUnknown;
+
+	// External disks want bounded IO regardless of medium (and UAS bridges may misreport 'rotational')
+	if (diskFolder.generic_string().find("/usb") != std::string::npos)
+		return StorageSpeed::SlowOrUnknown;
+
+	std::ifstream rotationalFile{ diskFolder / "queue/rotational" };
+	char rotational = 0;
+	return rotationalFile >> rotational && rotational == '0' ? StorageSpeed::FastRandomAccess : StorageSpeed::SlowOrUnknown;
 }
 
 } // namespace storage_speed_detail
@@ -378,13 +437,19 @@ static StorageSpeed queryVolumeSpeed(const VolumeKey& volume)
 
 #elif defined __linux__
 
+#include <sys/stat.h>
 #include <sys/sysmacros.h>
 
 #include <cstdio>
-#include <fstream>
-#include <stdint.h>
+#include <string>
 
-using VolumeKey = uint64_t; // st_dev
+struct VolumeKey
+{
+	dev_t device; // Not unique by itself: a network volume can get the number that an unmounted Btrfs volume had
+	std::string source;
+
+	bool operator==(const VolumeKey&) const = default;
+};
 
 static std::vector<storage_speed_detail::Mount> currentMounts(const std::vector<storage_speed_detail::Firmlink>& /*firmlinks*/)
 {
@@ -394,37 +459,43 @@ static std::vector<storage_speed_detail::Mount> currentMounts(const std::vector<
 	return storage_speed_detail::parseMountInfo(contents.str());
 }
 
-static bool volumeKeyFromDevice(const std::string& device, VolumeKey& key)
+static bool volumeKeyFromMount(const storage_speed_detail::Mount& mount, VolumeKey& key)
 {
 	unsigned int deviceMajor = 0, deviceMinor = 0;
-	if (std::sscanf(device.c_str(), "%u:%u", &deviceMajor, &deviceMinor) != 2)
+	if (std::sscanf(mount.device.c_str(), "%u:%u", &deviceMajor, &deviceMinor) != 2)
 		return false;
 
-	key = static_cast<VolumeKey>(makedev(deviceMajor, deviceMinor));
+	key = { makedev(deviceMajor, deviceMinor), mount.source };
 	return true;
 }
 
-static StorageSpeed queryVolumeSpeed(const VolumeKey dev)
+// The folder of a block device in /sys/devices; empty when dev is not a block device
+static std::filesystem::path blockDeviceFolder(const dev_t dev)
 {
 	std::error_code ec;
 	const std::filesystem::path sysDevLink = "/sys/dev/block/" + std::to_string(major(dev)) + ':' + std::to_string(minor(dev));
-	const std::filesystem::path devicePath = std::filesystem::canonical(sysDevLink, ec);
-	if (ec) // No block device behind this st_dev: network FS, tmpfs, etc.
+	std::filesystem::path deviceFolder = std::filesystem::canonical(sysDevLink, ec);
+	return ec ? std::filesystem::path{} : deviceFolder;
+}
+
+static StorageSpeed queryVolumeSpeed(const VolumeKey& volume)
+{
+	if (const std::filesystem::path deviceFolder = blockDeviceFolder(volume.device); !deviceFolder.empty())
+		return storage_speed_detail::blockDeviceSpeed(deviceFolder);
+
+	// Not a block device's number: Btrfs, a network FS, tmpfs, etc. A Btrfs volume can have several devices, and its source is one of them.
+	// Never stat() any other source: a network or FUSE one can be a path on remote storage, where the call can block.
+	if (!volume.source.starts_with("/dev/"))
+		return StorageSpeed::SlowOrUnknown;
+	struct stat source;
+	if (::stat(volume.source.c_str(), &source) != 0 || !S_ISBLK(source.st_mode))
 		return StorageSpeed::SlowOrUnknown;
 
-	// External disks want bounded IO regardless of medium (and UAS bridges may misreport 'rotational')
-	if (devicePath.native().find("/usb") != std::string::npos)
+	const std::string deviceName = blockDeviceFolder(source.st_rdev).filename().string();
+	if (deviceName.empty())
 		return StorageSpeed::SlowOrUnknown;
-
-	// 'queue/rotational' lives on the whole-disk node; for a partition that is the parent directory
-	for (const auto& queueDir : { devicePath / "queue", devicePath.parent_path() / "queue" })
-	{
-		char rotational = 0;
-		if (std::ifstream rotationalFile{ queueDir / "rotational" }; rotationalFile >> rotational)
-			return rotational == '0' ? StorageSpeed::FastRandomAccess : StorageSpeed::SlowOrUnknown;
-	}
-
-	return StorageSpeed::SlowOrUnknown;
+	return storage_speed_detail::allDevicesAreFast(storage_speed_detail::btrfsDeviceFolders("/sys/fs/btrfs", deviceName))
+		? StorageSpeed::FastRandomAccess : StorageSpeed::SlowOrUnknown;
 }
 
 #elif defined __APPLE__
@@ -460,9 +531,9 @@ static std::vector<storage_speed_detail::Mount> currentMounts(const std::vector<
 	return result;
 }
 
-static bool volumeKeyFromDevice(const std::string& device, VolumeKey& key)
+static bool volumeKeyFromMount(const storage_speed_detail::Mount& mount, VolumeKey& key)
 {
-	key = device;
+	key = mount.device;
 	return true;
 }
 
@@ -528,7 +599,6 @@ static StorageSpeed queryVolumeSpeed(const VolumeKey& deviceName)
 #if defined __linux__ || defined __APPLE__
 
 #include <climits>
-#include <fstream>
 #include <unistd.h>
 
 // Lexical: resolving symlinks would access the path
@@ -563,8 +633,9 @@ static const std::vector<storage_speed_detail::Firmlink>& systemFirmlinks()
 	return firmlinks;
 }
 
-std::string storage_speed_detail::volumeDeviceForPath(const std::filesystem::path& path)
+static std::optional<storage_speed_detail::Mount> mountHoldingPath(const std::filesystem::path& path)
 {
+	using namespace storage_speed_detail;
 	// From the mount tables, not stat() or statfs() on the path: those access it, which blocks on a hung network mount
 	std::string absolutePath;
 	if (!lexicallyAbsolutePath(path, absolutePath))
@@ -574,13 +645,19 @@ std::string storage_speed_detail::volumeDeviceForPath(const std::filesystem::pat
 	const std::vector<Mount> mounts = currentMounts(firmlinks);
 	const std::string resolvedPath = resolveLocalSymlinks(canonicalPath(absolutePath, firmlinks), mounts, firmlinks, symlinkTarget);
 	const Mount* mount = mountForPath(mounts, resolvedPath);
+	return mount ? std::optional{ *mount } : std::nullopt;
+}
+
+std::string storage_speed_detail::volumeDeviceForPath(const std::filesystem::path& path)
+{
+	const std::optional<Mount> mount = mountHoldingPath(path);
 	return mount ? mount->device : std::string{};
 }
 
 static bool volumeKeyForPath(const std::filesystem::path& path, VolumeKey& key)
 {
-	const std::string device = storage_speed_detail::volumeDeviceForPath(path);
-	return !device.empty() && volumeKeyFromDevice(device, key);
+	const std::optional<storage_speed_detail::Mount> mount = mountHoldingPath(path);
+	return mount && volumeKeyFromMount(*mount, key);
 }
 
 #endif

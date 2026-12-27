@@ -24,6 +24,7 @@ struct Mount
 	std::string mountPoint; // Rewritten through the firmlinks on macOS
 	std::string device;     // Linux: "major:minor"; macOS: the BSD device name
 	bool local = false;     // Reading a link on it cannot wait on remote storage
+	std::string source;     // Linux only: what is mounted, such as "/dev/sda2" or "//server/share"
 };
 
 struct Firmlink
@@ -44,6 +45,11 @@ struct Firmlink
 // readLinkTarget returns a link's target, empty when its argument is not a link.
 [[nodiscard]] std::string resolveLocalSymlinks(std::string path, const std::vector<Mount>& mounts, const std::vector<Firmlink>& firmlinks,
 	const std::function<std::string(const std::string&)>& readLinkTarget);
+// The block devices of the Btrfs file system that has a device named deviceName, such as "sda2", as folders in /sys/devices.
+// Empty when there is no such file system or one of its devices can't be found. btrfsFolder is /sys/fs/btrfs.
+[[nodiscard]] std::vector<std::filesystem::path> btrfsDeviceFolders(const std::filesystem::path& btrfsFolder, const std::string& deviceName);
+// deviceFolder is the folder of a Linux block device in /sys/devices
+[[nodiscard]] StorageSpeed blockDeviceSpeed(const std::filesystem::path& deviceFolder);
 
 #if defined __linux__ || defined __APPLE__
 // The device of the mount holding path, in Mount::device form; empty when none is found
