@@ -126,3 +126,7 @@ Detects whether the current process is being debugged on Windows and `/proc`-bas
 ## Building
 
 The library targets C++23. qmake (`cpputils.pro`) is the primary project; `CMakeLists.txt` is also provided. Supported implementations cover Windows, Linux, and macOS, with limited FreeBSD fallbacks. Add this repository and `cpp-template-utils` to the include path; qmake consumers should also include `dependencies.pri` so platform link dependencies are propagated. CMake consumers on macOS must enable the OBJCXX language in their top-level project: cpputils has Objective-C++ sources there.
+
+## License
+
+Apache License 2.0, see [LICENSE](LICENSE) and [NOTICE](NOTICE). `hash/sha3.c` and `hash/sha3.h` are by Andrey Jivsov, in the public domain.
