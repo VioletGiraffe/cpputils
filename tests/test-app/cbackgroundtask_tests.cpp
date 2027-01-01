@@ -237,6 +237,67 @@ TEST_CASE("CBackgroundTask: the payload's captures are released once finished() 
 	CHECK(task.result() == 3);
 }
 
+TEST_CASE("CBackgroundTask: the finished callback runs once on the payload's thread whatever the payload does", "[backgroundtask]")
+{
+	enum class Outcome { Value, Nothing, Throw };
+	const Outcome outcome = GENERATE(Outcome::Value, Outcome::Nothing, Outcome::Throw);
+	const bool callbackThrows = GENERATE(false, true);
+
+	std::atomic<int> calls = 0;
+	std::thread::id payloadThread;
+	std::thread::id callbackThread;
+	{
+		CBackgroundTask<int> task{ "Test task" };
+		task.start([&payloadThread, outcome](const std::atomic<bool>&) -> std::optional<int> {
+			payloadThread = std::this_thread::get_id();
+			if (outcome == Outcome::Throw)
+				throw std::runtime_error{ "Expected by the test" };
+			return outcome == Outcome::Value ? std::optional<int>{ 42 } : std::nullopt;
+		}, [&calls, &callbackThread, callbackThrows] {
+			callbackThread = std::this_thread::get_id();
+			++calls;
+			if (callbackThrows)
+				throw std::runtime_error{ "Expected by the test" };
+		});
+
+		REQUIRE(finishesInTime(task));
+		CHECK(task.result() == (outcome == Outcome::Value ? std::optional<int>{ 42 } : std::nullopt));
+	}
+
+	CHECK(calls == 1);
+	CHECK(callbackThread == payloadThread);
+}
+
+TEST_CASE("CBackgroundTask: an owner told by the finished callback finds the task finished", "[backgroundtask]")
+{
+	for (int i = 0; i < 1000; ++i)
+	{
+		std::atomic<bool> told = false;
+		CBackgroundTask<int> task{ "Test task" };
+		task.start([i](const std::atomic<bool>&) { return std::optional<int>{ i }; }, [&told] { told = true; });
+
+		const auto deadline = std::chrono::steady_clock::now() + 5s;
+		while (!told && std::chrono::steady_clock::now() < deadline)
+			std::this_thread::yield();
+		REQUIRE(told);
+		REQUIRE(task.finished());
+		REQUIRE(task.result() == i);
+	}
+}
+
+TEST_CASE("CBackgroundTask: a thread that fails to start calls the finished callback within start()", "[backgroundtask]")
+{
+	std::atomic<bool> invoked = false;
+	const PayloadThatFailsToCopy payload{ invoked };
+	int calls = 0;
+
+	CBackgroundTask<int> task{ "Test task" };
+	task.start(payload, [&calls] { ++calls; });
+
+	CHECK(calls == 1);
+	CHECK(task.finished());
+}
+
 TEST_CASE("CBackgroundTask under cancellation racing the payload: every task finishes with what its payload returned", "[backgroundtask]")
 {
 	enum class Wait { Poll, CancelAndWait, Destruction };
@@ -255,6 +316,7 @@ TEST_CASE("CBackgroundTask under cancellation racing the payload: every task fin
 
 		static constexpr int notReturned = -1, returnedNothing = -2;
 		std::atomic<int> returned = notReturned;
+		std::atomic<int> callbackCalls = 0;
 		{
 			CBackgroundTask<int> task{ "Test task" };
 			task.start([&returned, i, waitsForCancellation, payloadDelay](const std::atomic<bool>& cancelled) -> std::optional<int> {
@@ -266,7 +328,7 @@ TEST_CASE("CBackgroundTask under cancellation racing the payload: every task fin
 				const std::optional<int> value = cancelled ? std::nullopt : std::optional<int>{ i };
 				returned = value.value_or(returnedNothing);
 				return value;
-			});
+			}, [&callbackCalls] { ++callbackCalls; });
 
 			spinFor(cancelDelay);
 			if (wait == Wait::Poll)
@@ -289,5 +351,6 @@ TEST_CASE("CBackgroundTask under cancellation racing the payload: every task fin
 		} // Destroying the task cancels and joins it
 
 		REQUIRE(returned != notReturned);
+		REQUIRE(callbackCalls == 1);
 	}
 }
